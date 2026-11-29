@@ -503,6 +503,15 @@ layout itself, such as the backend being unreachable.
   through the Admin REST API), which counts calls from all applications
   together, unlike subscription tiers. Exceeding it gives `429` with code
   900800. Counting is asynchronous: a 3-per-minute limit let 4 calls through.
+- **Fair-share limits.** `x-opengate.appLimit` becomes a WSO2 *subscription*
+  policy (`OpenGateApp<n>Per<Unit>`, Admin REST API), which counts each
+  application's calls to the API separately, and is set as the API's only
+  tier (`policies`). Exceeding it gives `429` with code 900802 to that
+  application alone. WSO2 doesn't change existing subscriptions when an API's
+  tiers change, so the seed script moves any subscription whose tier is no
+  longer offered (DevPortal `PUT /subscriptions/{id}`, possible because one
+  WSO2 account owns every application). When no tier is given, the backend
+  subscribes with `Unlimited` if the API offers it, else the API's first tier.
 - **Container start-up** (`wso2-config/wso2-start.sh`, the compose
   entrypoint, before the image's own): turns on `elk` analytics; makes WSO2
   rebuild its Solr search index when the index is empty but the database
@@ -537,7 +546,7 @@ layout itself, such as the backend being unreachable.
 
 | Area | Gap | Suggested direction |
 |------|-----|---------------------|
-| Provider keys | One provider key per API, shared by every developer. A shared limit protects the provider's quota, but one developer can still take all of it. Query-parameter keys are appended after a caller's own. | Fair-share limits per application; prefer header keys. |
+| Provider keys | One provider key per API, shared by every developer. A shared limit protects the provider's quota and a fair-share limit caps each application, but these are fixed numbers: a developer with several applications gets several shares, and spare quota isn't lent to busy applications. Query-parameter keys are appended after a caller's own. The fair-share tier and subscription move are untested against a live WSO2 4.7.0. | Verify on the compose stack; per-developer limits once there are organisations; prefer header keys. |
 | WSO2 credentials | The backend acts as one WSO2 account (default `admin`, via the password grant), so all apps share it and names are unique across users. | Use a dedicated least-privilege WSO2 user. Consider per-user WSO2 subscribers if apps must be separated in WSO2 itself. |
 | Application lifecycle | Keys use the client-credentials grant only; no API keys. Regenerating a secret fails on WSO2 4.7.0; deleting the keys and generating new ones is the workaround, but it revokes existing tokens with no overlap. The automated tests use a fake WSO2. | Find why WSO2 4.7.0's key manager rejects the secret update. Configurable grant types. Automate an end-to-end test against the compose stack. |
 | Sessions | Access tokens can't be revoked, so a signed-out or password-changed session keeps API access for up to 15 minutes. Refresh tokens slide (30 days from last use) with no absolute limit. | A per-user token version checked in `requireAuth` if instant revocation matters; an absolute family lifetime. |

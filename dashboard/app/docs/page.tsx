@@ -381,6 +381,13 @@ export default function DocsPage() {
                 API&apos;s page. Past it, the gateway answers <code>429</code> until the limit
                 resets, whatever your own tier.
               </li>
+              <li>
+                So that no one application uses up that shared limit, some of these APIs also
+                give <strong>each application its own limit</strong> (for example 150 requests an
+                hour), shown as <strong>Per application</strong> under <strong>Details</strong>.
+                It&apos;s the API&apos;s only tier, so you get it when you subscribe. Past it, only
+                your application gets <code>429</code>; everyone else carries on.
+              </li>
             </ul>
           </Section>
 
@@ -518,6 +525,11 @@ curl -s $API/applications/$APP/keys/$MAPPING/token -H "$AUTH" \\
                   <td><code>429</code> 900800 Message throttled out</td>
                   <td>The API&apos;s shared limit across all developers is used up (common on key-included APIs).</td>
                   <td>Wait until the time in the message. A higher tier doesn&apos;t help.</td>
+                </tr>
+                <tr>
+                  <td><code>429</code> 900802 Message throttled out</td>
+                  <td>Your application&apos;s own limit on this API is used up (shown as <strong>Per application</strong> on the API&apos;s page), or its tier&apos;s.</td>
+                  <td>Wait until the time in the message.</td>
                 </tr>
                 <tr>
                   <td><code>429</code> (other codes)</td>

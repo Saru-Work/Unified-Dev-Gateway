@@ -219,8 +219,8 @@ WHY IT'S SAFE TO PUT IN FRONT OF DEVELOPERS
 WHAT IT DOESN'T DO YET
 ----------------------
 
-  - Provider quotas are shared: a shared limit protects the provider, but
-    one busy developer can still use it all; there's no fair share yet.
+  - Fair shares are per application, not per developer: someone with
+    several applications gets several shares of a provider's quota.
 
 These matter before opening OpenGate to the public internet:
 
@@ -235,8 +235,7 @@ These matter before opening OpenGate to the public internet:
     and deployment setup are still to do.
 
 The most valuable next steps would be: a dedicated least-privilege WSO2
-account, organisations and roles, and fair-share limits per application
-on APIs that share a provider key.
+account, and organisations and roles.
 
 
 WHERE TO READ MORE
