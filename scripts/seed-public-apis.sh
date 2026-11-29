@@ -26,6 +26,12 @@
 # through past the limit: set it a little below the provider's real quota.
 # "providerKey"."fallbackLimit" replaces it while the demo key is in use.
 #
+# Fair-share limits: "x-opengate"."appLimit", in the same form, caps the calls
+# each application can make to the API, so one developer can't take the whole
+# shared limit. It's a WSO2 subscription policy (OpenGateApp<n>Per<Unit>) and
+# the only tier the API offers; existing subscriptions are moved onto it.
+# "providerKey"."fallbackAppLimit" replaces it while the demo key is in use.
+#
 # Safe to re-run: existing APIs (same name and version) get the current
 # definition, description, tags and provider key, and are redeployed only if
 # their endpoints or provider key changed.
@@ -123,6 +129,41 @@ limit_policy() {
   echo "$name"
 }
 
+# The name of a subscription policy allowing each application <requests> per
+# <unit> on one API, creating it in WSO2 if needed. Arguments as limit_policy.
+app_limit_policy() {
+  local requests=$1 unit=$2 name
+  name="OpenGateApp${requests}Per$(tr '[:lower:]' '[:upper:]' <<<"${unit:0:1}")${unit:1}"
+  if ! wso2 "${auth[@]}" "$ADMIN/throttling/policies/subscription" |
+      jq -e --arg n "$name" 'any(.list[]; .policyName == $n)' >/dev/null; then
+    jq -nc --arg n "$name" --argjson r "$requests" --arg u "$unit" '{
+        policyName: $n,
+        displayName: "\($r) per \(if $u == "min" then "minute" else $u end) per application",
+        description: "OpenGate: \($r) requests per \($u) for each application, so no one takes the whole shared limit",
+        defaultLimit: { type: "REQUESTCOUNTLIMIT",
+          requestCount: { requestCount: $r, unitTime: 1, timeUnit: $u } },
+        rateLimitCount: 0, rateLimitTimeUnit: "sec", subscriberCount: 0,
+        customAttributes: [], stopOnQuotaReach: true, billingPlan: "FREE" }' |
+      wso2 "${auth[@]}" -H 'Content-Type: application/json' "$ADMIN/throttling/policies/subscription" -d @- >/dev/null
+    echo "  created the $name policy in WSO2" >&2
+  fi
+  echo "$name"
+}
+
+# Reads a { "requests": n, "per": unit } limit and prints "n unit", or fails.
+# Arguments: the limit's JSON, the API file (for the error).
+read_limit() {
+  local requests per
+  requests=$(jq -r .requests <<<"$1")
+  per=$(jq -r .per <<<"$1")
+  [[ $requests =~ ^[1-9][0-9]*$ && $per =~ ^(min|hour|day)$ ]] ||
+    { echo "$2: limits need a positive whole \"requests\" and \"per\" of min, hour or day" >&2; exit 1; }
+  echo "$requests $per"
+}
+
+# "requests per unit" in words, e.g. "900 requests per hour".
+limit_words() { echo "$1 requests per $([[ $2 == min ]] && echo minute || echo "$2")"; }
+
 # "VERB /path" lines for an OpenAPI document, sorted; what the gateway routes on.
 resources() {
   jq -r '.paths | to_entries[] | .key as $p | .value | keys[]
@@ -180,14 +221,28 @@ seed() {
     limit=$(jq -c .fallbackLimit <<<"$key_config")
   fi
   if [[ -n $limit ]]; then
-    local requests per
-    requests=$(jq -r .requests <<<"$limit")
-    per=$(jq -r .per <<<"$limit")
-    [[ $requests =~ ^[1-9][0-9]*$ && $per =~ ^(min|hour|day)$ ]] ||
-      { echo "$file: limits need a positive whole \"requests\" and \"per\" of min, hour or day" >&2; exit 1; }
+    local requests per parsed
+    parsed=$(read_limit "$limit" "$file")
+    read -r requests per <<<"$parsed"
     limit_policy_name=$(limit_policy "$requests" "$per")
-    limit_label="$requests requests per $([[ $per == min ]] && echo minute || echo "$per"), shared by all developers"
+    limit_label="$(limit_words "$requests" "$per"), shared by all developers"
     properties=$(jq -c --arg v "$limit_label" '. + [{ name: "upstreamLimit", value: $v, display: true }]' <<<"$properties")
+  fi
+
+  # Fair share: each application's own limit, offered as the API's only tier.
+  local app_limit tiers=$TIERS app_policy_name="" app_label=""
+  app_limit=$(jq -c '.["x-opengate"].appLimit // empty' "$file")
+  if [[ -n $key_env ]] && [[ -z ${!key_env:-} ]] && jq -e '.fallbackAppLimit' <<<"$key_config" >/dev/null; then
+    app_limit=$(jq -c .fallbackAppLimit <<<"$key_config")
+  fi
+  if [[ -n $app_limit ]]; then
+    local requests per parsed
+    parsed=$(read_limit "$app_limit" "$file")
+    read -r requests per <<<"$parsed"
+    app_policy_name=$(app_limit_policy "$requests" "$per")
+    tiers=$(jq -nc --arg n "$app_policy_name" '[$n]')
+    app_label="$(limit_words "$requests" "$per") for each application"
+    properties=$(jq -c --arg v "$app_label" '. + [{ name: "appLimit", value: $v, display: true }]' <<<"$properties")
   fi
 
   local id
@@ -195,7 +250,7 @@ seed() {
     jq -r --arg name "$name" --arg version "$version" \
       '.list[] | select(.name == $name and .version == $version) | .id' | head -n1)
 
-  local before="" key_changed="" limit_changed=""
+  local before="" key_changed="" limit_changed="" tiers_changed=""
   if [[ -z $id ]]; then
     local operations body
     operations=$(jq '[.paths | to_entries[] | .key as $p | .value | to_entries[]
@@ -205,7 +260,7 @@ seed() {
     body=$(jq -n \
       --arg name "$name" --arg context "$context" --arg version "$version" \
       --arg backend "$backend" --arg description "$description" \
-      --argjson tags "$tags" --argjson operations "$operations" --argjson tiers "$TIERS" \
+      --argjson tags "$tags" --argjson operations "$operations" --argjson tiers "$tiers" \
       --argjson properties "$properties" --argjson response_policies "$response_policies" '{
         name: $name, context: $context, version: $version, description: $description,
         tags: $tags, policies: $tiers, operations: $operations,
@@ -233,18 +288,19 @@ seed() {
     current_fp=$(jq -r '[.additionalProperties[]? | select(.name == "providerKeyFingerprint") | .value][0] // ""' <<<"$api")
     [[ $current_fp != "$fingerprint" ]] && key_changed=1
     [[ $(jq -r '.apiThrottlingPolicy // ""' <<<"$api") != "$limit_policy_name" ]] && limit_changed=1
+    [[ $(jq -c '.policies // [] | sort' <<<"$api") != "$(jq -c 'sort' <<<"$tiers")" ]] && tiers_changed=1
     if [[ $(jq -r '.description // ""' <<<"$api") != "$description" ||
           $(jq -c '.tags | sort' <<<"$api") != "$(jq -c 'sort' <<<"$tags")" ||
-          -n ${key_changed:-} || -n ${limit_changed:-} ]]; then
+          -n ${key_changed:-} || -n ${limit_changed:-} || -n ${tiers_changed:-} ]]; then
       # WSO2 never returns a stored key, so a keyed API's PUT must always carry
       # it again, or the update would wipe it.
       jq --arg d "$description" --argjson t "$tags" --argjson security "$security" \
         --argjson properties "$properties" --argjson response_policies "$response_policies" \
-        --arg rp "$REDACT_POLICY" --arg limit "$limit_policy_name" '
-        .description = $d | .tags = $t
+        --arg rp "$REDACT_POLICY" --arg limit "$limit_policy_name" --argjson tiers "$tiers" '
+        .description = $d | .tags = $t | .policies = $tiers
         | .apiThrottlingPolicy = (if $limit == "" then null else $limit end)
         | .additionalProperties = ([.additionalProperties[]?
-            | select((.name | startswith("providerKey")) or .name == "upstreamLimit" | not)] + $properties)
+            | select((.name | startswith("providerKey")) or .name == "upstreamLimit" or .name == "appLimit" | not)] + $properties)
         | .apiPolicies.response = ([.apiPolicies.response[]? | select(.policyName != $rp)] + $response_policies)
         | if $security then .endpointConfig.endpoint_security = $security
           else del(.endpointConfig.endpoint_security) end' <<<"$api" |
@@ -252,10 +308,13 @@ seed() {
       if [[ -n ${limit_changed:-} ]]; then
         echo "    shared limit: ${limit_label:-none}"
       fi
+      if [[ -n ${tiers_changed:-} ]]; then
+        echo "    tiers: $(jq -r 'join(", ")' <<<"$tiers")${app_label:+ ($app_label)}"
+      fi
       if [[ -n ${key_changed:-} ]]; then
         echo "    updated provider key"
       else
-        [[ -z ${limit_changed:-} ]] && echo "    updated description and tags"
+        [[ -z ${limit_changed:-}${tiers_changed:-} ]] && echo "    updated description and tags"
       fi
     fi
   fi
