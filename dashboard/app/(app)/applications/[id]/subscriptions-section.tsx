@@ -3,6 +3,7 @@ import { backend, describeError } from "@/lib/backend";
 import { requireUser } from "@/lib/session";
 import type { Subscription } from "@/lib/types";
 import { UnsubscribeButton } from "./unsubscribe-button";
+import { tierLabel } from "@/lib/tiers";
 
 export async function SubscriptionsSection({ applicationId }: { applicationId: string }) {
   const { token } = await requireUser();
@@ -52,7 +53,7 @@ export async function SubscriptionsSection({ applicationId }: { applicationId: s
                     )}
                   </Link>
                   <span className="text-xs text-muted">
-                    {[sub.throttlingPolicy && `${sub.throttlingPolicy} tier`, sub.status]
+                    {[sub.throttlingPolicy && `${tierLabel(sub.throttlingPolicy)} tier`, sub.status]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>

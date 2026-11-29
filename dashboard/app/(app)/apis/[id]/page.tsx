@@ -9,6 +9,7 @@ import { HealthBadge } from "@/app/ui/health-badge";
 import { PageHeader } from "@/app/ui/page-header";
 import { backend, BackendError, describeError } from "@/lib/backend";
 import { apiProperty, providerKeyIncluded, splitDocsLink } from "@/lib/apis";
+import { tierLabel } from "@/lib/tiers";
 import { tagLabel } from "@/lib/categories";
 import { formatPercent } from "@/lib/format";
 import { loadHealth } from "@/lib/health";
@@ -57,6 +58,7 @@ export default async function ApiPage({ params }: PageProps<"/apis/[id]">) {
   );
   const { text, docs: docsUrl } = splitDocsLink(api.description);
   const sharedLimit = apiProperty(api, "upstreamLimit");
+  const appLimit = apiProperty(api, "appLimit");
 
   return (
     <>
@@ -120,7 +122,10 @@ export default async function ApiPage({ params }: PageProps<"/apis/[id]">) {
               <p className="text-sm text-muted">This API doesn&apos;t offer any subscription tiers.</p>
             ) : (
               <>
-                <p className="text-sm text-muted">Let one of your applications call this API.</p>
+                <p className="text-sm text-muted">
+                  Let one of your applications call this API.
+                  {appLimit && ` Each application can make ${appLimit.replace(/ for each application$/, "")}, so everyone gets a fair share of the provider's quota.`}
+                </p>
                 <SubscribeForm
                   apiId={api.id}
                   applications={applications.map(({ id, name }) => ({ id, name }))}
@@ -165,12 +170,18 @@ export default async function ApiPage({ params }: PageProps<"/apis/[id]">) {
                   <dd>{sharedLimit}</dd>
                 </>
               )}
+              {appLimit && (
+                <>
+                  <dt className="text-muted">Per application</dt>
+                  <dd>{appLimit}</dd>
+                </>
+              )}
             </dl>
             {tiers.length > 0 && (
               <div className="flex flex-col gap-2">
                 <span className="text-xs text-muted">Tiers</span>
                 <div className="flex flex-wrap gap-1.5">
-                  {tiers.map((t) => <span key={t} className="badge">{t}</span>)}
+                  {tiers.map((t) => <span key={t} className="badge" title={t}>{tierLabel(t)}</span>)}
                 </div>
               </div>
             )}
