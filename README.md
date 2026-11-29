@@ -197,6 +197,7 @@ token. Add a `providerKey` block to the file's `x-opengate`:
 | `fallback` | Optional: a provider's *public* demo key, used when `env` isn't set. |
 | `redact` | Optional: query parameter names whose values the gateway masks in responses (`api_key=*****`, and `"api_key":"*****"` in JSON), for providers that echo the key back. NASA does, in every link. |
 | `fallbackLimit` | Optional: the shared limit (see below) to use while `fallback` is in use, since demo keys allow far less. |
+| `fallbackAppLimit` | Optional: the per-application limit (see below) to use while `fallback` is in use. |
 
 **Shared limits.** Everyone using a key-included API shares the provider's
 quota, so one busy developer could use it up for all. `"upstreamLimit":
@@ -208,6 +209,20 @@ together. The seed script creates a WSO2 API-level policy named
 so a call or two can get past the limit (verified: a limit of 3 per minute let
 4 through): set it a little below the provider's real quota. NASA's file uses
 900 an hour (NASA allows 1,000) and 25 an hour on `DEMO_KEY`.
+
+**Fair-share limits.** A shared limit protects the provider, but one busy
+application could still use all of it. `"appLimit": { "requests": 150, "per":
+"hour" }` in `x-opengate` gives each application its own allowance on the API.
+The seed script creates a WSO2 subscription policy named
+`OpenGateApp<n>Per<Unit>` and makes it the API's only tier, so every
+subscription gets it (the dashboard shows it as "150 an hour per app"). Past
+it, only that application gets `429` (code 900802) until it resets. Each run
+also moves existing subscriptions whose tier the API no longer offers onto it
+(or back to `Unlimited` if you remove `appLimit`), through the DevPortal API;
+this works because the backend's WSO2 account owns every OpenGate application,
+so run the script as that account. Pick `appLimit` so a few applications can
+use the API fully at once: NASA's file allows 150 an hour each (6 × 150 =
+900), and 5 an hour on `DEMO_KEY`.
 
 What the seed script does with it:
 
