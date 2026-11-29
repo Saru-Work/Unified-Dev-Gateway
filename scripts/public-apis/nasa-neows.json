@@ -16,6 +16,10 @@
       "requests": 900,
       "per": "hour"
     },
+    "appLimit": {
+      "requests": 150,
+      "per": "hour"
+    },
     "providerKey": {
       "in": "header",
       "name": "X-Api-Key",
@@ -26,6 +30,10 @@
       ],
       "fallbackLimit": {
         "requests": 25,
+        "per": "hour"
+      },
+      "fallbackAppLimit": {
+        "requests": 5,
         "per": "hour"
       }
     }
