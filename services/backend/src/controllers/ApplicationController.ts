@@ -199,20 +199,15 @@ export class ApplicationController {
 
   subscribe = async (req: Request<{ id: string }>, res: Response) => {
     const wso2Authorization = await this.wso2Token.getAuthorization();
-    const { apiId, throttlingPolicy = "Unlimited" } = (req.body ?? {}) as Record<
-      string,
-      unknown
-    >;
+    const { apiId, throttlingPolicy } = (req.body ?? {}) as Record<string, unknown>;
     if (typeof apiId !== "string" || !apiId.trim()) {
       throw new AppError(400, "apiId is required");
     }
-    if (typeof throttlingPolicy !== "string" || !throttlingPolicy.trim()) {
-      throw new AppError(400, "throttlingPolicy must be a non-empty string");
-    }
+    const policy = readThrottlingPolicy(throttlingPolicy);
     const subscription = await this.subscriptions.subscribe(
       res.locals.userId as string,
       req.params.id,
-      { apiId: apiId.trim(), throttlingPolicy: throttlingPolicy.trim() },
+      { apiId: apiId.trim(), ...(policy && { throttlingPolicy: policy }) },
       wso2Authorization,
     );
     res.status(201).json({ subscription });

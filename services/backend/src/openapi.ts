@@ -599,7 +599,10 @@ export const openApiDocument = {
         requestBody: body({
           type: "object",
           required: ["apiId"],
-          properties: { apiId: { type: "string" }, throttlingPolicy: { type: "string", default: "Unlimited" } },
+          properties: {
+            apiId: { type: "string" },
+            throttlingPolicy: { type: "string", description: "Defaults to Unlimited if the API offers it, else the API's first tier" },
+          },
         }),
         responses: {
           "201": ok("Subscribed", { type: "object", properties: { subscription: ref("Subscription") } }),
