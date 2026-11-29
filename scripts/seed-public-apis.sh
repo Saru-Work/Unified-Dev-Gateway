@@ -70,6 +70,7 @@ WSO2_PASSWORD=${WSO2_PASSWORD:-admin}
 GATEWAY_VHOST=${GATEWAY_VHOST:-${WSO2_GATEWAY_HOST:-localhost}}
 PUBLISHER="$WSO2_URL/api/am/publisher/v4"
 ADMIN="$WSO2_URL/api/am/admin/v4"
+DEVPORTAL="$WSO2_URL/api/am/devportal/v3"
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -c1-16; }
 
@@ -91,7 +92,7 @@ token=$(wso2 -u "$(jq -r .clientId <<<"$client"):$(jq -r .clientSecret <<<"$clie
   --data-urlencode grant_type=password \
   --data-urlencode "username=$WSO2_USERNAME" \
   --data-urlencode "password=$WSO2_PASSWORD" \
-  --data-urlencode 'scope=apim:api_create apim:api_view apim:api_publish apim:api_manage apim:common_operation_policy_view apim:common_operation_policy_manage apim:admin_tier_view apim:admin_tier_manage' |
+  --data-urlencode 'scope=apim:api_create apim:api_view apim:api_publish apim:api_manage apim:common_operation_policy_view apim:common_operation_policy_manage apim:admin_tier_view apim:admin_tier_manage apim:subscribe apim:sub_manage' |
   jq -r .access_token)
 auth=(-H "Authorization: Bearer $token")
 
@@ -163,6 +164,27 @@ read_limit() {
 
 # "requests per unit" in words, e.g. "900 requests per hour".
 limit_words() { echo "$1 requests per $([[ $2 == min ]] && echo minute || echo "$2")"; }
+
+# Moves subscriptions to an API onto <tier> when their own tier is no longer
+# one the API offers. WSO2 leaves existing subscriptions alone when the tier
+# list changes, so without this, apps subscribed before a fair-share limit
+# would keep Unlimited and its whole share. The backend's WSO2 account owns every OpenGate
+# application, so this assumes the seed runs as that same account.
+# Arguments: API id, the offered tiers (JSON), the tier to move to.
+move_subscriptions() {
+  local id=$1 tiers=$2 tier=$3 sub moved=0
+  while IFS= read -r sub; do
+    [[ -n $sub ]] || continue
+    jq -c --arg t "$tier" '{ applicationId, apiId, throttlingPolicy: $t, requestedThrottlingPolicy: $t }' <<<"$sub" |
+      wso2 "${auth[@]}" -X PUT -H 'Content-Type: application/json' \
+        "$DEVPORTAL/subscriptions/$(jq -r .subscriptionId <<<"$sub")" -d @- >/dev/null
+    moved=$((moved + 1))
+  done < <(wso2 "${auth[@]}" "$DEVPORTAL/subscriptions?apiId=$id&limit=1000" |
+    jq -c --argjson tiers "$tiers" '.list[]? | select(.throttlingPolicy as $p | $tiers | index($p) | not)')
+  if [[ $moved -gt 0 ]]; then
+    echo "    moved $moved subscription(s) to the $tier tier"
+  fi
+}
 
 # "VERB /path" lines for an OpenAPI document, sorted; what the gateway routes on.
 resources() {
@@ -318,6 +340,11 @@ seed() {
       fi
     fi
   fi
+
+  # Existing subscriptions follow the tier list: onto the API's own tier
+  # with a fair-share limit, back to Unlimited when the limit goes. Checked on
+  # every run, so an interrupted one is put right next time.
+  move_subscriptions "$id" "$tiers" "${app_policy_name:-Unlimited}"
 
   # The docs: summaries, parameters, request bodies and examples.
   wso2 "${auth[@]}" -X PUT "$PUBLISHER/apis/$id/swagger" \
