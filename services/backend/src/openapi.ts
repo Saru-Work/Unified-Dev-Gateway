@@ -168,6 +168,16 @@ export const openApiDocument = {
           status: { type: "string" },
         },
       },
+      ApiHealth: {
+        type: "object",
+        required: ["apiId", "status"],
+        properties: {
+          apiId: { type: "string" },
+          status: { enum: ["operational", "degraded", "down", "unknown"] },
+          successRate: { type: "number", minimum: 0, maximum: 1, description: "Share of calls that weren't 5xx" },
+          avgLatencyMs: { type: "integer" },
+        },
+      },
       ThrottlingPolicy: {
         type: "object",
         required: ["name"],
@@ -206,6 +216,53 @@ export const openApiDocument = {
           { name: "offset", in: "query", schema: { type: "integer", minimum: 0 } },
         ],
         responses: { "200": ok("WSO2 API list", { type: "object" }), "400": errors["400"] },
+      },
+    },
+    "/apis/health": {
+      get: {
+        summary: "How each recently called API is doing, judged by real gateway traffic",
+        description:
+          "Covers the last 6 hours across all applications; only 5xx responses count against an API. " +
+          "`unknown` means too few calls to judge, and APIs with none are left out. " +
+          "`{ enabled: false }` when the backend isn't collecting usage.",
+        responses: {
+          "200": ok("Health", {
+            type: "object",
+            required: ["enabled"],
+            properties: {
+              enabled: { type: "boolean" },
+              windowHours: { type: "integer" },
+              apis: { type: "array", items: ref("ApiHealth") },
+            },
+          }),
+        },
+      },
+    },
+    "/apis/popular": {
+      get: {
+        summary: "The most widely used APIs of the last 30 days",
+        description:
+          "Ranked by how many applications called them successfully, then by calls. " +
+          "`{ enabled: false }` when the backend isn't collecting usage.",
+        responses: {
+          "200": ok("Popular APIs, most used first", {
+            type: "object",
+            required: ["enabled"],
+            properties: {
+              enabled: { type: "boolean" },
+              days: { type: "integer" },
+              apis: {
+                type: "array",
+                maxItems: 100,
+                items: {
+                  type: "object",
+                  required: ["apiId", "applications"],
+                  properties: { apiId: { type: "string" }, applications: { type: "integer" } },
+                },
+              },
+            },
+          }),
+        },
       },
     },
     "/apis/{id}": {
@@ -302,6 +359,41 @@ export const openApiDocument = {
           "403": error("Current password is incorrect"),
           "429": error("Too many attempts"),
         },
+      },
+    },
+    "/saved-apis": {
+      get: {
+        summary: "The APIs you've saved, most recent first",
+        security: user,
+        responses: {
+          "200": ok("Saved APIs", {
+            type: "object",
+            properties: {
+              apis: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["apiId", "savedAt"],
+                  properties: { apiId: { type: "string" }, savedAt: { type: "string", format: "date-time" } },
+                },
+              },
+            },
+          }),
+          "401": errors["401"],
+        },
+      },
+    },
+    "/saved-apis/{apiId}": {
+      parameters: [{ name: "apiId", in: "path", required: true, schema: { type: "string" } }],
+      put: {
+        summary: "Save an API (repeating it changes nothing)",
+        security: user,
+        responses: { "204": ok("Saved"), "401": errors["401"], "404": error("No such public API"), "502": errors["502"] },
+      },
+      delete: {
+        summary: "Remove a saved API, even one no longer published",
+        security: user,
+        responses: { "204": ok("Removed"), "401": errors["401"] },
       },
     },
     "/throttling-policies/{level}": {
@@ -471,6 +563,29 @@ export const openApiDocument = {
         },
       },
     },
+    "/usage": {
+      get: {
+        summary: "Calls all your applications made through the gateway",
+        description:
+          "Like /applications/{id}/usage, plus `applications`: calls and errors for each one, busiest first.",
+        security: user,
+        parameters: [{ name: "range", in: "query", schema: { enum: ["24h", "7d", "30d"], default: "24h" } }],
+        responses: { "200": ok("Usage", { type: "object" }), "400": errors["400"], "401": errors["401"] },
+      },
+    },
+    "/usage.csv": {
+      get: {
+        summary: "The same calls as CSV: one line per time bucket, application, API and status",
+        security: user,
+        parameters: [{ name: "range", in: "query", schema: { enum: ["24h", "7d", "30d"], default: "24h" } }],
+        responses: {
+          "200": { description: "CSV", content: { "text/csv": { schema: { type: "string" } } } },
+          "400": errors["400"],
+          "401": errors["401"],
+          "404": error("Usage isn't being collected"),
+        },
+      },
+    },
     "/applications/{id}/subscriptions": {
       parameters: [idParam],
       get: {
@@ -484,7 +599,10 @@ export const openApiDocument = {
         requestBody: body({
           type: "object",
           required: ["apiId"],
-          properties: { apiId: { type: "string" }, throttlingPolicy: { type: "string", default: "Unlimited" } },
+          properties: {
+            apiId: { type: "string" },
+            throttlingPolicy: { type: "string", description: "Defaults to Unlimited if the API offers it, else the API's first tier" },
+          },
         }),
         responses: {
           "201": ok("Subscribed", { type: "object", properties: { subscription: ref("Subscription") } }),

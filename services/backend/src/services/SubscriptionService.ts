@@ -2,6 +2,8 @@ import type { Wso2Transport } from "../integrations/wso2/client";
 import type { Wso2ApplicationService } from "./Wso2ApplicationService";
 import { AppError } from "../errors/AppError";
 
+const DEFAULT_TIER = "Unlimited";
+
 /** A subscription of one of the user's apps to an API, as OpenGate exposes it. */
 export interface Subscription {
   subscriptionId: string;
@@ -65,25 +67,44 @@ export class SubscriptionService {
       : [];
   }
 
+  /**
+   * Subscribes an application. Without a tier, uses Unlimited if the API
+   * offers it, else the API's first tier: APIs with a fair-share limit offer
+   * only their per-application tier.
+   */
   async subscribe(
     ownerId: string,
     id: string,
-    input: { apiId: string; throttlingPolicy: string },
+    input: { apiId: string; throttlingPolicy?: string },
     wso2Authorization: string,
   ): Promise<Subscription> {
     const app = await this.applications.get(ownerId, id);
+    const throttlingPolicy =
+      input.throttlingPolicy ?? (await this.defaultTier(input.apiId, wso2Authorization));
     const result = await this.client.post(
       "/subscriptions",
       {
         applicationId: app.wso2ApplicationId,
         apiId: input.apiId,
-        throttlingPolicy: input.throttlingPolicy,
+        throttlingPolicy,
       },
       wso2Authorization,
     );
     const subscription = toSubscription(result.data);
     if (!subscription) throw new AppError(502, "WSO2 did not return the subscription");
     return subscription;
+  }
+
+  private async defaultTier(apiId: string, wso2Authorization: string): Promise<string> {
+    const { data } = await this.client.get(
+      `/apis/${encodeURIComponent(apiId)}`,
+      wso2Authorization,
+    );
+    const tiers = (data as { tiers?: unknown } | undefined)?.tiers;
+    const names = Array.isArray(tiers)
+      ? tiers.map((t) => str((t as { tierName?: unknown } | null)?.tierName)).filter((n) => n !== undefined)
+      : [];
+    return names.length === 0 || names.includes(DEFAULT_TIER) ? DEFAULT_TIER : names[0];
   }
 
   /**

@@ -197,6 +197,7 @@ token. Add a `providerKey` block to the file's `x-opengate`:
 | `fallback` | Optional: a provider's *public* demo key, used when `env` isn't set. |
 | `redact` | Optional: query parameter names whose values the gateway masks in responses (`api_key=*****`, and `"api_key":"*****"` in JSON), for providers that echo the key back. NASA does, in every link. |
 | `fallbackLimit` | Optional: the shared limit (see below) to use while `fallback` is in use, since demo keys allow far less. |
+| `fallbackAppLimit` | Optional: the per-application limit (see below) to use while `fallback` is in use. |
 
 **Shared limits.** Everyone using a key-included API shares the provider's
 quota, so one busy developer could use it up for all. `"upstreamLimit":
@@ -208,6 +209,20 @@ together. The seed script creates a WSO2 API-level policy named
 so a call or two can get past the limit (verified: a limit of 3 per minute let
 4 through): set it a little below the provider's real quota. NASA's file uses
 900 an hour (NASA allows 1,000) and 25 an hour on `DEMO_KEY`.
+
+**Fair-share limits.** A shared limit protects the provider, but one busy
+application could still use all of it. `"appLimit": { "requests": 150, "per":
+"hour" }` in `x-opengate` gives each application its own allowance on the API.
+The seed script creates a WSO2 subscription policy named
+`OpenGateApp<n>Per<Unit>` and makes it the API's only tier, so every
+subscription gets it (the dashboard shows it as "150 an hour per app"). Past
+it, only that application gets `429` (code 900802) until it resets. Each run
+also moves existing subscriptions whose tier the API no longer offers onto it
+(or back to `Unlimited` if you remove `appLimit`), through the DevPortal API;
+this works because the backend's WSO2 account owns every OpenGate application,
+so run the script as that account. Pick `appLimit` so a few applications can
+use the API fully at once: NASA's file allows 150 an hour each (6 × 150 =
+900), and 5 an hour on `DEMO_KEY`.
 
 What the seed script does with it:
 
@@ -548,12 +563,17 @@ Base URL: `http://localhost:4000`. Request and response bodies are JSON.
 | `GET` | `/ready` | none | none | `200 {status, checks}`, or `503` naming the failed check |
 | `GET` | `/openapi.json` | none | none | `200` OpenAPI 3.1 document |
 | `GET` | `/apis` | none | none | `200` WSO2 API list |
+| `GET` | `/apis/health` | none | none | `200 {enabled, windowHours, apis: [{apiId, status, successRate?, avgLatencyMs?}]}`, or `{enabled: false}` when usage isn't collected |
+| `GET` | `/apis/popular` | none | none | `200 {enabled, days, apis: [{apiId, applications}]}`, most used first, or `{enabled: false}` |
 | `GET` | `/apis/:id` | none | none | `200` WSO2 API details |
 | `GET` | `/apis/:id/operations` | none | none | `200 {operations}`: each endpoint's method, path, summary, parameters, request body fields and example responses, from the API's OpenAPI definition |
 | `POST` | `/auth/register` | none | `{email, password}` | `201 {user}` |
 | `POST` | `/auth/login` | none | `{email, password}` | `200 {accessToken, tokenType, expiresIn, user}` |
 | `GET` | `/auth/me` | `Authorization` | none | `200 {user}` |
 | `POST` | `/auth/password` | `Authorization` | `{currentPassword, newPassword}` | `204` |
+| `GET` | `/saved-apis` | `Authorization` | none | `200 {apis: [{apiId, savedAt}]}`, newest first |
+| `PUT` | `/saved-apis/:apiId` | `Authorization` | none | `204`; `404` if the API isn't in the catalog |
+| `DELETE` | `/saved-apis/:apiId` | `Authorization` | none | `204` |
 | `GET` | `/throttling-policies/:level` | `Authorization` | none (`level` = `application` \| `subscription`) | `200 {policies}` |
 | `POST` | `/applications` | `Authorization` | `{name, description?, throttlingPolicy? = "Unlimited"}` | `201 {application}` |
 | `GET` | `/applications` | `Authorization` | none | `200 {applications}` |
@@ -561,6 +581,8 @@ Base URL: `http://localhost:4000`. Request and response bodies are JSON.
 | `PATCH` | `/applications/:id` | `Authorization` | `{name?, description?, throttlingPolicy?}` | `200 {application}` |
 | `DELETE` | `/applications/:id` | `Authorization` | none | `204` |
 | `GET` | `/applications/:id/usage` | `Authorization` | `?range=24h\|7d\|30d` | `200 {enabled, totals, series, apis, statuses, lastCallAt}`, or `{enabled: false}` when usage isn't collected |
+| `GET` | `/usage` | `Authorization` | `?range=24h\|7d\|30d` | `200` as above for all your applications, plus `applications: [{applicationId, name, calls, errors}]` |
+| `GET` | `/usage.csv` | `Authorization` | `?range=24h\|7d\|30d` | `200` CSV: `start,application,api,status,calls,avg_latency_ms` |
 | `GET` | `/applications/:id/keys` | `Authorization` | none | `200 {keys}` (no secrets) |
 | `POST` | `/applications/:id/keys` | `Authorization` | `{keyType: "PRODUCTION" \| "SANDBOX"}` | `201 {key}` incl. `consumerSecret`, shown once |
 | `DELETE` | `/applications/:id/keys/:keyMappingId` | `Authorization` | none | `204`; revokes the secret and its tokens. `404` if the app has no such keys |

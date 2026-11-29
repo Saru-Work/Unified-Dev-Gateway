@@ -3,11 +3,15 @@ import type { Server } from "node:http";
 import { createApp } from "../src/app";
 import type { HttpResult, Wso2Transport } from "../src/integrations/wso2/client";
 import type { Wso2TokenSource } from "../src/integrations/wso2/Wso2TokenProvider";
+import type { ApiHealthRow } from "../src/usage/health";
 import type { UsageEvent } from "../src/usage/metricsLog";
 import {
   truncate,
+  type ApiPopularityRow,
+  type ApplicationCallsRow,
   type IUsageRepository,
   type LogCursor,
+  type UsageDetailRow,
   type UsageQuery,
   type UsageRollupRow,
 } from "../src/usage/UsageRepository";
@@ -27,6 +31,7 @@ import type {
   NewRefreshToken,
   RefreshTokenRecord,
 } from "../src/repositories/RefreshTokenRepository";
+import type { ISavedApiRepository, SavedApi } from "../src/repositories/SavedApiRepository";
 import type { PasswordHasher } from "../src/security/PasswordHasher";
 import { UserTokenService } from "../src/security/UserTokenService";
 import type { LogEntry } from "../src/observability/requestLogging";
@@ -161,6 +166,24 @@ export class InMemoryApplicationRepository implements IApplicationRepository {
   }
 }
 
+export class InMemorySavedApiRepository implements ISavedApiRepository {
+  private readonly byUser = new Map<string, SavedApi[]>();
+
+  async list(userId: string): Promise<SavedApi[]> {
+    return this.byUser.get(userId) ?? [];
+  }
+
+  async save(userId: string, apiId: string): Promise<void> {
+    const saved = await this.list(userId);
+    if (saved.some((s) => s.apiId === apiId)) return;
+    this.byUser.set(userId, [{ apiId, savedAt: new Date().toISOString() }, ...saved]);
+  }
+
+  async remove(userId: string, apiId: string): Promise<void> {
+    this.byUser.set(userId, (await this.list(userId)).filter((s) => s.apiId !== apiId));
+  }
+}
+
 /** Reversible "hash" so tests don't pay argon2's deliberate slowness. */
 export const fakeHasher: PasswordHasher = {
   hash: async (password) => `hashed:${password}`,
@@ -254,6 +277,11 @@ export interface TestServer {
     path: string,
     headers?: Record<string, string>,
   ): Promise<{ status: number; body: any }>;
+  /** PUT without a body. */
+  put(
+    path: string,
+    headers?: Record<string, string>,
+  ): Promise<{ status: number; body: any }>;
   patch(
     path: string,
     body: unknown,
@@ -276,9 +304,9 @@ export class InMemoryUsageRepository implements IUsageRepository {
     for (const e of events) if (!this.events.has(e.correlationId)) this.events.set(e.correlationId, e);
   }
 
-  private matching(q: { wso2ApplicationId: string; from: Date; to: Date }): UsageEvent[] {
+  private matching(q: { wso2ApplicationIds: string[]; from: Date; to: Date }): UsageEvent[] {
     return [...this.events.values()].filter(
-      (e) => e.wso2ApplicationId === q.wso2ApplicationId && e.timestamp >= q.from && e.timestamp < q.to,
+      (e) => q.wso2ApplicationIds.includes(e.wso2ApplicationId) && e.timestamp >= q.from && e.timestamp < q.to,
     );
   }
 
@@ -300,6 +328,22 @@ export class InMemoryUsageRepository implements IUsageRepository {
     return [...rows.values()];
   }
 
+  async details(q: UsageQuery): Promise<UsageDetailRow[]> {
+    const rows: UsageDetailRow[] = [];
+    for (const wso2ApplicationId of [...q.wso2ApplicationIds].sort()) {
+      for (const row of await this.rollup({ ...q, wso2ApplicationIds: [wso2ApplicationId] })) {
+        rows.push({ ...row, wso2ApplicationId });
+      }
+    }
+    return rows.sort(
+      (a, b) =>
+        a.bucket.getTime() - b.bucket.getTime() ||
+        a.wso2ApplicationId.localeCompare(b.wso2ApplicationId) ||
+        a.apiId.localeCompare(b.apiId) ||
+        a.status - b.status,
+    );
+  }
+
   async latencyP95(q: Omit<UsageQuery, "unit">): Promise<number | undefined> {
     const values = this.matching(q)
       .map((e) => e.latencyMs)
@@ -308,11 +352,53 @@ export class InMemoryUsageRepository implements IUsageRepository {
     return values.length ? values[Math.ceil(0.95 * values.length) - 1] : undefined;
   }
 
-  async lastCallAt(wso2ApplicationId: string): Promise<Date | undefined> {
+  async callsByApplication(q: Omit<UsageQuery, "unit">): Promise<ApplicationCallsRow[]> {
+    const rows = new Map<string, ApplicationCallsRow>();
+    for (const e of this.matching(q)) {
+      const row = rows.get(e.wso2ApplicationId) ?? { wso2ApplicationId: e.wso2ApplicationId, calls: 0, errors: 0 };
+      row.calls++;
+      if (e.status >= 400) row.errors++;
+      rows.set(e.wso2ApplicationId, row);
+    }
+    return [...rows.values()];
+  }
+
+  async lastCallAt(wso2ApplicationIds: string[]): Promise<Date | undefined> {
     const times = [...this.events.values()]
-      .filter((e) => e.wso2ApplicationId === wso2ApplicationId)
+      .filter((e) => wso2ApplicationIds.includes(e.wso2ApplicationId))
       .map((e) => e.timestamp.getTime());
     return times.length ? new Date(Math.max(...times)) : undefined;
+  }
+
+  async healthByApi(from: Date, to: Date): Promise<ApiHealthRow[]> {
+    const byApi = new Map<string, UsageEvent[]>();
+    for (const e of this.events.values()) {
+      if (e.timestamp >= from && e.timestamp < to) byApi.set(e.apiId, [...(byApi.get(e.apiId) ?? []), e]);
+    }
+    return [...byApi].sort().map(([apiId, events]) => {
+      const timed = events.flatMap((e) => (e.latencyMs === undefined ? [] : [e.latencyMs]));
+      return {
+        apiId,
+        calls: events.length,
+        serverErrors: events.filter((e) => e.status >= 500).length,
+        ...(timed.length > 0 && { avgLatencyMs: timed.reduce((a, b) => a + b, 0) / timed.length }),
+      };
+    });
+  }
+
+  async popularApis(from: Date, to: Date, limit: number): Promise<ApiPopularityRow[]> {
+    const byApi = new Map<string, { apps: Set<string>; calls: number }>();
+    for (const e of this.events.values()) {
+      if (e.timestamp < from || e.timestamp >= to || e.status >= 400) continue;
+      const api = byApi.get(e.apiId) ?? { apps: new Set<string>(), calls: 0 };
+      api.apps.add(e.wso2ApplicationId);
+      api.calls++;
+      byApi.set(e.apiId, api);
+    }
+    return [...byApi]
+      .sort(([a, x], [b, y]) => y.apps.size - x.apps.size || y.calls - x.calls || a.localeCompare(b))
+      .slice(0, limit)
+      .map(([apiId, { apps }]) => ({ apiId, applications: apps.size }));
   }
 
   async getCursor(file: string): Promise<LogCursor | null> {
@@ -338,6 +424,7 @@ export async function startTestServer(
     log: (entry) => logs.push(entry),
     users: new InMemoryUserRepository(),
     applications,
+    savedApis: new InMemorySavedApiRepository(),
     passwords: fakeHasher,
     tokens,
     refreshTokens,
@@ -385,6 +472,7 @@ export async function startTestServer(
       ),
     post: (path, body, headers) => request("POST", path, body, headers),
     get: (path, headers) => request("GET", path, undefined, headers),
+    put: (path, headers) => request("PUT", path, undefined, headers),
     patch: (path, body, headers) => request("PATCH", path, body, headers),
     delete: (path, headers) => request("DELETE", path, undefined, headers),
     login: async (email = "dev@example.com") => {

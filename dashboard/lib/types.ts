@@ -64,6 +64,24 @@ export interface Wso2ApiList {
   list?: Wso2Api[];
 }
 
+/** How an API is doing, from recent gateway traffic. */
+export interface ApiHealth {
+  apiId: string;
+  status: "operational" | "degraded" | "down" | "unknown";
+  successRate?: number;
+  avgLatencyMs?: number;
+}
+
+/** GET /apis/health. */
+export type ApiHealthList =
+  | { enabled: false }
+  | { enabled: true; windowHours: number; apis: ApiHealth[] };
+
+/** GET /apis/popular, most used first. */
+export type PopularApis =
+  | { enabled: false }
+  | { enabled: true; days: number; apis: { apiId: string; applications: number }[] };
+
 /** State returned by form Server Actions to their `useActionState` forms. */
 export interface FormState {
   error?: string;
@@ -129,8 +147,8 @@ export interface ApiOperation {
   responses: { status: string; description?: string; example?: unknown }[];
 }
 
-/** An application's calls through the gateway, from GET /applications/:id/usage. */
-export type ApplicationUsage =
+/** Calls through the gateway, from GET /applications/:id/usage or GET /usage. */
+export type Usage =
   | { enabled: false }
   | {
       enabled: true;
@@ -150,4 +168,6 @@ export type ApplicationUsage =
       apis: { apiId: string; apiName: string; calls: number; errors: number; avgLatencyMs?: number }[];
       statuses: { status: number; calls: number }[];
       lastCallAt?: string;
+      /** Only from GET /usage. */
+      applications?: { applicationId: string; name: string; calls: number; errors: number }[];
     };

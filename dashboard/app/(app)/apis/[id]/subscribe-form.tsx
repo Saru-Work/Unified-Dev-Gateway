@@ -3,6 +3,7 @@
 import { Plus } from "lucide-react";
 import { useActionState } from "react";
 import { subscribe } from "@/app/actions/applications";
+import { tierLabel } from "@/lib/tiers";
 
 interface SubscribeFormProps {
   apiId: string;
@@ -36,21 +37,29 @@ export function SubscribeForm({ apiId, applications, tiers }: SubscribeFormProps
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-1">
-          <span className="field-label">Tier</span>
-          <select
-            className="field"
-            name="throttlingPolicy"
-            required
-            defaultValue={state.fields?.throttlingPolicy ?? tiers[0]}
-          >
-            {tiers.map((tier) => (
-              <option key={tier} value={tier}>
-                {tier}
-              </option>
-            ))}
-          </select>
-        </label>
+        {tiers.length === 1 ? (
+          <div className="flex flex-col gap-1">
+            <span className="field-label">Tier</span>
+            <input type="hidden" name="throttlingPolicy" value={tiers[0]} />
+            <span className="text-sm" title={tiers[0]}>{tierLabel(tiers[0])}</span>
+          </div>
+        ) : (
+          <label className="flex flex-col gap-1">
+            <span className="field-label">Tier</span>
+            <select
+              className="field"
+              name="throttlingPolicy"
+              required
+              defaultValue={state.fields?.throttlingPolicy ?? tiers[0]}
+            >
+              {tiers.map((tier) => (
+                <option key={tier} value={tier}>
+                  {tierLabel(tier)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button type="submit" className="button-primary" disabled={pending}>
           <Plus aria-hidden className="size-4" />
           {pending ? "Subscribing…" : "Subscribe"}

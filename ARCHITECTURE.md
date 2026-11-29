@@ -158,12 +158,17 @@ All bodies are JSON. Errors always have the shape `{ "message": string, "details
 | `GET`  | `/ready` | none | Readiness: pings Mongo and calls WSO2 `GET /apis` (any HTTP answer counts), in parallel with a 3s timeout each. `200 { status: "ready", checks }` or `503` with the failed check marked `"failed"`; reasons are logged only. Compose health-checks the backend with it. |
 | `GET`  | `/openapi.json` | none | OpenAPI 3.1 description of this table |
 | `GET`  | `/apis` | none | Proxies the WSO2 DevPortal `GET /apis` (only publicly visible APIs) |
+| `GET`  | `/apis/health` | none | Health per API from the last 6 hours of gateway traffic across all applications (`src/usage/health.ts`): `down` from 50% 5xx, `degraded` from 5%, `unknown` under 5 calls. 4xx and 429 don't count. Call counts aren't exposed. Cached for 30 seconds. `{ enabled: false }` without `USAGE_METRICS_LOG`. |
+| `GET`  | `/apis/popular` | none | The 100 most used APIs of the last 30 days, ranked by distinct applications with a successful call (so one busy app can't top the list), then by calls. Call counts aren't exposed. Cached for 30 seconds. |
 | `GET`  | `/apis/:id` | none | Proxies `GET /apis/{id}` (details, including subscription `tiers`). The id is URL-encoded. |
 | `GET`  | `/apis/:id/operations` | none | Reads `GET /apis/{id}/swagger` and flattens it with `services/apiOperations.ts` into `{ operations: [{ method, path, summary?, description?, parameters, requestBody?, responses }] }`. Handles OpenAPI 3 and Swagger 2, path-level parameters, and local `$ref`s (with a depth limit against cycles). |
 | `POST` | `/auth/register` | none, rate-limited | `{ email, password }` → `201 { user }`. Password ≥ 8 chars. Email is trimmed and lowercased. Duplicate → `409`. |
 | `POST` | `/auth/login` | none, rate-limited | `{ email, password }` → `{ accessToken, tokenType: "Bearer", expiresIn: 900, user }`. Unknown user and wrong password both give the same `401`. |
 | `GET`  | `/auth/me` | OpenGate JWT | `{ user }` |
 | `POST` | `/auth/password` | OpenGate JWT, rate-limited | `{ currentPassword, newPassword }` → `204`. Wrong current password → `403` (checked first); new one needs 8+ chars and must differ. Issued tokens stay valid until they expire. |
+| `GET` | `/saved-apis` | OpenGate JWT | `{ apis: [{ apiId, savedAt }] }`, newest first |
+| `PUT` | `/saved-apis/:apiId` | OpenGate JWT | `204`, idempotent. Reads the API from WSO2 first, so only public ones can be saved. |
+| `DELETE` | `/saved-apis/:apiId` | OpenGate JWT | `204`, idempotent. Doesn't call WSO2, so a retired API can still be removed. |
 | `GET` | `/throttling-policies/:level` | OpenGate JWT | `level` is `application` or `subscription` (else `404`) → `{ policies: [{ name, displayName?, description?, requestCount?, unitTime?, timeUnit? }] }` |
 | `POST` | `/applications` | OpenGate JWT | `{ name, description?, throttlingPolicy? }` → `201 { application }`. The policy defaults to `Unlimited`. |
 | `GET`  | `/applications` | OpenGate JWT | `{ applications: [...] }`, the caller's apps, newest first |
@@ -171,6 +176,8 @@ All bodies are JSON. Errors always have the shape `{ "message": string, "details
 | `PATCH` | `/applications/:id` | OpenGate JWT | `{ name?, description?, throttlingPolicy? }` → `{ application }`. WSO2's update is a full `PUT`, so stored values (including the policy) are merged in and the token type is re-sent. WSO2 first; a refusal leaves the record unchanged. |
 | `DELETE` | `/applications/:id` | OpenGate JWT | `204`. Deletes in WSO2 first (a WSO2 `404` counts as already gone), then removes the record. Ownership is checked before WSO2 is called. |
 | `GET` | `/applications/:id/usage` | OpenGate JWT | `?range=24h\|7d\|30d` → `{ enabled: true, range, unit, from, to, totals: { calls, errors, throttled, errorRate, avgLatencyMs?, p95LatencyMs? }, series: [{ start, calls, errors }], apis, statuses, lastCallAt? }` (hourly buckets for 24h, daily for 7d/30d, UTC; empty buckets included). `{ enabled: false }` without `USAGE_METRICS_LOG`. Owner-checked like every application route. |
+| `GET` | `/usage` | OpenGate JWT | The same summary across every application the caller owns, plus `applications: [{ applicationId, name, calls, errors }]`, busiest first. |
+| `GET` | `/usage.csv` | OpenGate JWT | The same calls as CSV, one line per bucket, application, API and status. Cells a spreadsheet would run as formulas are escaped. `404` without `USAGE_METRICS_LOG`. |
 | `GET` | `/applications/:id/keys` | OpenGate JWT | `{ keys: [...] }` from WSO2 `oauth-keys`. Secrets and access tokens are never included. |
 | `POST` | `/applications/:id/keys` | OpenGate JWT | `{ keyType: "PRODUCTION" \| "SANDBOX" }` → `201 { key }` with `consumerKey` **and `consumerSecret`**, the only time the secret is returned. Client-credentials grant, Resident Key Manager. Existing keys → WSO2's `409`. |
 | `DELETE` | `/applications/:id/keys/:keyMappingId` | OpenGate JWT | `204`. Checks the mapping is among the app's keys first (WSO2 answers `500` for unknown ones), so a missing one is `404`. WSO2 revokes the secret and every token issued from it. |
@@ -276,6 +283,9 @@ createdAt / updatedAt                  description        string  default ""
                                        throttlingPolicy   string  default "Unlimited"
                                        createdAt / updatedAt
 ```
+
+`savedapis` (`userId` + `apiId`, unique together, and `createdAt`): the APIs
+each user has saved.
 
 `usageevents` (one per gateway call: `correlationId` unique,
 `wso2ApplicationId`, `apiId`, `apiName`, `resource`, `method`, `status`,
@@ -493,6 +503,15 @@ layout itself, such as the backend being unreachable.
   through the Admin REST API), which counts calls from all applications
   together, unlike subscription tiers. Exceeding it gives `429` with code
   900800. Counting is asynchronous: a 3-per-minute limit let 4 calls through.
+- **Fair-share limits.** `x-opengate.appLimit` becomes a WSO2 *subscription*
+  policy (`OpenGateApp<n>Per<Unit>`, Admin REST API), which counts each
+  application's calls to the API separately, and is set as the API's only
+  tier (`policies`). Exceeding it gives `429` with code 900802 to that
+  application alone. WSO2 doesn't change existing subscriptions when an API's
+  tiers change, so the seed script moves any subscription whose tier is no
+  longer offered (DevPortal `PUT /subscriptions/{id}`, possible because one
+  WSO2 account owns every application). When no tier is given, the backend
+  subscribes with `Unlimited` if the API offers it, else the API's first tier.
 - **Container start-up** (`wso2-config/wso2-start.sh`, the compose
   entrypoint, before the image's own): turns on `elk` analytics; makes WSO2
   rebuild its Solr search index when the index is empty but the database
@@ -527,11 +546,11 @@ layout itself, such as the backend being unreachable.
 
 | Area | Gap | Suggested direction |
 |------|-----|---------------------|
-| Provider keys | One provider key per API, shared by every developer. A shared limit protects the provider's quota, but one developer can still take all of it. Query-parameter keys are appended after a caller's own. | Fair-share limits per application; prefer header keys. |
+| Provider keys | One provider key per API, shared by every developer. A shared limit protects the provider's quota and a fair-share limit caps each application, but these are fixed numbers: a developer with several applications gets several shares, and spare quota isn't lent to busy applications. Query-parameter keys are appended after a caller's own. The fair-share tier and subscription move are untested against a live WSO2 4.7.0. | Verify on the compose stack; per-developer limits once there are organisations; prefer header keys. |
 | WSO2 credentials | The backend acts as one WSO2 account (default `admin`, via the password grant), so all apps share it and names are unique across users. | Use a dedicated least-privilege WSO2 user. Consider per-user WSO2 subscribers if apps must be separated in WSO2 itself. |
 | Application lifecycle | Keys use the client-credentials grant only; no API keys. Regenerating a secret fails on WSO2 4.7.0; deleting the keys and generating new ones is the workaround, but it revokes existing tokens with no overlap. The automated tests use a fake WSO2. | Find why WSO2 4.7.0's key manager rejects the secret update. Configurable grant types. Automate an end-to-end test against the compose stack. |
 | Sessions | Access tokens can't be revoked, so a signed-out or password-changed session keeps API access for up to 15 minutes. Refresh tokens slide (30 days from last use) with no absolute limit. | A per-user token version checked in `requireAuth` if instant revocation matters; an absolute family lifetime. |
-| Rate limiting | Kept in memory per instance. The limiter's `429` body is plain text, not the usual `{ message }` JSON. | Move to a shared store (e.g. Redis) once there's more than one backend instance; give the limiter a JSON handler. |
+| Rate limiting | Kept in memory per instance. | Move to a shared store (e.g. Redis) once there's more than one backend instance. |
 | Hosting | One VPS, WSO2 on embedded H2, backups by hand. WSO2's public-hostname settings are untested live. | Verify on the first deploy; move WSO2 to PostgreSQL; scripted backups. |
 | `/apis` | Unauthenticated and sends no WSO2 token, so only public APIs show up. | Decide on visibility, then forward the right credentials. |
 | Dashboard | Untested against a live stack in CI. | Add Playwright end-to-end tests. |
