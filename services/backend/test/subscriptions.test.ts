@@ -77,23 +77,48 @@ describe("subscriptions", () => {
       assert.equal(server.wso2.calls.length, 0);
     });
 
-    it("subscribes with the Unlimited tier by default", async () => {
-      server.wso2.respond = () => ({ status: 201, data: WSO2_SUBSCRIPTION });
+    const offering = (...tiers: string[]) => (call: { method: string }) =>
+      call.method === "GET"
+        ? { status: 200, data: { id: "api-1", tiers: tiers.map((tierName) => ({ tierName })) } }
+        : { status: 201, data: WSO2_SUBSCRIPTION };
+
+    it("subscribes with the Unlimited tier by default when the API offers it", async () => {
+      server.wso2.respond = offering("Bronze", "Unlimited");
 
       const res = await subscribe({ apiId: "api-1" });
 
       assert.equal(res.status, 201);
       assert.deepEqual(res.body.subscription, expected);
-      assert.deepEqual(server.wso2.calls[0]?.body, {
+      assert.equal(server.wso2.calls[0]?.path, "/apis/api-1");
+      assert.deepEqual(server.wso2.calls[1]?.body, {
         applicationId: "wso2-app",
         apiId: "api-1",
         throttlingPolicy: "Unlimited",
       });
     });
 
+    it("defaults to the API's own tier when it doesn't offer Unlimited (fair-share APIs)", async () => {
+      server.wso2.respond = offering("OpenGateApp150PerHour");
+
+      const res = await subscribe({ apiId: "api-1" });
+
+      assert.equal(res.status, 201);
+      assert.equal(
+        (server.wso2.calls[1]?.body as { throttlingPolicy: string }).throttlingPolicy,
+        "OpenGateApp150PerHour",
+      );
+    });
+
+    it("rejects an empty tier", async () => {
+      const res = await subscribe({ apiId: "api-1", throttlingPolicy: " " });
+      assert.equal(res.status, 400);
+      assert.equal(server.wso2.calls.length, 0);
+    });
+
     it("uses the requested tier", async () => {
       server.wso2.respond = () => ({ status: 201, data: WSO2_SUBSCRIPTION });
       await subscribe({ apiId: "api-1", throttlingPolicy: "Gold" });
+      assert.equal(server.wso2.calls.length, 1, "no API lookup when the tier is given");
       assert.equal(
         (server.wso2.calls[0]?.body as { throttlingPolicy: string }).throttlingPolicy,
         "Gold",
