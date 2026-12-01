@@ -1,4 +1,4 @@
-# OpenGate: Unified Dev Gateway
+# OpenGate: API Marketplace
 
 OpenGate is an **API marketplace** built on **WSO2 API Manager**. Developers
 sign up once, browse a documented catalog of APIs, and call any of them with
@@ -6,12 +6,29 @@ one set of credentials, instead of signing up with every provider. For APIs
 whose provider needs a key, OpenGate holds the key and the gateway adds it to
 each call, so developers never handle it.
 
+What makes it a marketplace rather than a portal:
+
+- **One account, one token, many APIs.** Subscribe an application to any API
+  in the catalog and call it with the same access token.
+- **Provider keys included.** OpenGate holds the upstream key; developers
+  never sign up with the provider or see its key.
+- **Fair use of shared quotas.** A shared limit protects each provider's
+  quota, and a per-application limit gives every application a fair share of
+  it ([details](#apis-that-need-a-provider-key)).
+- **Choosing an API.** Every API has endpoint docs with real example
+  responses, a live health status (operational, degraded or failing, from
+  real gateway traffic), and a popularity ranking by how many applications
+  use it. Developers can save APIs to come back to.
+- **Usage across everything.** Calls, errors, throttling and latency per
+  application or across all of a developer's applications, downloadable as
+  CSV.
+
 WSO2 does the heavy lifting (security, subscriptions, rate limits, the
-gateway). OpenGate is the front door: accounts, the catalog and its docs,
-self-service applications, keys and tokens, and per-application usage. It
-does all the WSO2 work with its own service account and records who owns each
-application, so every developer sees only their own and never needs a WSO2
-login.
+gateway). OpenGate is the storefront: accounts, the catalog and its docs,
+self-service applications, keys and tokens, and usage. It does all the WSO2
+work with its own service account and records who owns each application, so
+every developer sees only their own and never needs a WSO2 login. (The
+repository is still named *Unified Dev Gateway*.)
 
 ```
  Browser ──▶ dashboard (:3000) ──▶ backend (:4000) ──▶ WSO2 DevPortal API (:9443)
@@ -29,9 +46,11 @@ internals (layers, data model, security, error handling), see
 
 > **Status:** the backend API and the dashboard work end to end with WSO2
 > 4.7.0 (the backend's tests use a fake WSO2; [ARCHITECTURE.md §5](ARCHITECTURE.md#5-wso2-api-manager)
-> lists what has been run live). The dashboard on `:3000` covers sign-up and
-> sign-in, the API catalog with per-endpoint docs, applications, subscriptions,
-> keys and access tokens, usage charts, and a user guide at `/docs`. This
+> lists what has been run live; fair-share limits haven't been yet). The
+> dashboard on `:3000` covers sign-up and sign-in, the API catalog with
+> per-endpoint docs, health, popularity and saved APIs, applications,
+> subscriptions, keys and access tokens, usage per application and across all
+> of them (with CSV export), and a user guide at `/docs`. This
 > guide uses the HTTP API (`curl`) so every step is visible; the same flow
 > works in the dashboard (see [§4.8](#48-using-the-dashboard)).
 
@@ -140,7 +159,9 @@ scripts/seed-public-apis.sh   # needs curl and jq; safe to re-run
 | Agify | `/agify/1.0.0` | `/?name=alex` |
 | NasaAsteroids (key included) | `/nasa/neo/1.0.0` | `/neo/browse?size=2`, `/feed?start_date=2026-11-20` |
 
-Each is published with the Bronze, Silver, Gold and Unlimited tiers. The
+Each is published with the Bronze, Silver, Gold and Unlimited tiers, except
+APIs with a fair-share limit (NasaAsteroids), which offer only their
+per-application tier ([below](#apis-that-need-a-provider-key)). The
 gateway takes about 15 seconds to load new APIs, and answers `404` until
 then. Calls still need a subscribed app's access token ([§4.9](#49-call-a-subscribed-api)).
 The script uses `WSO2_URL`, `WSO2_USERNAME` and `WSO2_PASSWORD` (default
@@ -222,7 +243,15 @@ also moves existing subscriptions whose tier the API no longer offers onto it
 this works because the backend's WSO2 account owns every OpenGate application,
 so run the script as that account. Pick `appLimit` so a few applications can
 use the API fully at once: NASA's file allows 150 an hour each (6 × 150 =
-900), and 5 an hour on `DEMO_KEY`.
+900), and 5 an hour on `DEMO_KEY`. Together with the shared limit, NASA's
+`x-opengate` reads:
+
+```json
+"upstreamLimit": { "requests": 900, "per": "hour" },
+"appLimit": { "requests": 150, "per": "hour" },
+"providerKey": { …, "fallbackLimit": { "requests": 25, "per": "hour" },
+                    "fallbackAppLimit": { "requests": 5, "per": "hour" } }
+```
 
 What the seed script does with it:
 
@@ -480,16 +509,23 @@ default; switch to dark, or to follow your device, from the sidebar or
 
 1. **Create an account** (or **Sign in**). You land on **Overview**: your
    numbers (applications, subscriptions, apps with keys, APIs available), a
-   getting-started checklist that ticks itself off, your recent applications
-   and featured APIs. You stay signed in for 30 days from your last
+   getting-started checklist that ticks itself off, your recent applications,
+   a link to your usage, and the **most used APIs** (or featured ones until
+   enough applications use the catalog). You stay signed in for 30 days from your last
    visit; the dashboard renews the 15-minute OpenGate token in the
    background. Signing out, or changing your password, ends your sessions
    on other devices.
 2. **API catalog** lists the public APIs in WSO2, with an icon and colour per
-   category. Search by name, description, context or tag, or filter by
-   category. Open one to see its **Endpoints**: each one's
+   category. Search by name, description, context or tag, filter by
+   category, sort by **most used** (how many applications use each API), or
+   show only your **Saved** APIs. APIs with a problem carry a health badge
+   (**Degraded** or **Failing**), worked out from real calls through the
+   gateway over the last few hours; APIs whose provider key is handled show
+   **Key included**. Open one to see its **Endpoints**: each one's
    parameters, request body, example responses, and a ready-to-copy `curl`
-   that goes through the gateway.
+   that goes through the gateway. The API's page also shows its health,
+   success rate and average latency, any shared and per-application limits,
+   and a button to save it.
 3. **Settings** is where you **change your password**. There's no WSO2
    token to paste: the backend handles WSO2 itself ([§4.4](#44-how-opengate-talks-to-wso2)).
 4. **Applications → New application** creates the app in WSO2 and opens its
@@ -502,12 +538,18 @@ default; switch to dark, or to follow your device, from the sidebar or
    4.7.0; see [§8](#8-troubleshooting).) The applications list
    can be searched by name, description or policy.
 5. Open an API and use **Subscribe** to let one of your applications call it
-   on a chosen tier. The application's page lists its subscriptions and
-   lets you unsubscribe.
+   on a chosen tier. APIs with a fair-share limit have just one tier, the
+   per-application limit (e.g. "150 an hour per app"), also shown as
+   **Per application** under **Details**. The application's page lists its
+   subscriptions and lets you unsubscribe.
 6. To call a subscribed API, use **Get access token** under the app's keys.
    Right after generating keys it's one click; later, paste the consumer
    secret. Send the token as `Authorization: Bearer <token>` to the API's
    gateway URL (shown on the API's page). Tokens last an hour.
+7. **Usage** shows calls from all of your applications together, with the
+   same charts and breakdowns as an application's own page
+   ([§4.10](#410-see-an-applications-usage)), and **Download CSV** for the
+   chosen range.
 
 ### 4.9 Call a subscribed API
 
@@ -528,14 +570,23 @@ curl -sk https://localhost:8243/pizzashack/1.0.0/menu -H "Authorization: Bearer 
 A wrong secret gives `400`. A gateway `401` (`900901 Invalid Credentials`)
 means the token is missing or expired: note that the consumer key or secret
 themselves are not tokens. A gateway `403` means the app isn't subscribed to
-that API.
+that API. A `429` means a limit is used up: code 900800 is the API's shared
+limit across all developers, 900802 is your application's own (per-application
+or tier) limit on that API; wait until the time in the message.
 
 ### 4.10 See an application's usage
 
 Each application's page has a **Usage** section: calls, error rate, throttled
 calls (`429`), p95 and average latency, a chart of calls per hour (24 hours)
 or per day (7 or 30 days), and breakdowns by API and by response status. The
-same data is at `GET /applications/:id/usage?range=24h|7d|30d`.
+same data is at `GET /applications/:id/usage?range=24h|7d|30d`. The
+**Usage** page in the sidebar covers all of your applications at once
+(`GET /usage`), and **Download CSV** (`GET /usage.csv`) exports it with one
+row per hour or day, application, API and status.
+
+The same gateway events power the marketplace's catalog signals: each API's
+health (`GET /apis/health`) and how many applications use it
+(`GET /apis/popular`), across all developers.
 
 How it's collected: `wso2-config/wso2-start.sh` turns on WSO2's `elk`
 analytics, so the gateway writes one JSON event per call to
@@ -589,7 +640,7 @@ Base URL: `http://localhost:4000`. Request and response bodies are JSON.
 | `POST` | `/applications/:id/keys/:keyMappingId/regenerate-secret` | `Authorization` | none | `200 {key: {consumerKey, consumerSecret}}`, old secret revoked. Currently fails on WSO2 4.7.0 (see §8). |
 | `POST` | `/applications/:id/keys/:keyMappingId/token` | `Authorization` | `{consumerSecret}` | `200 {token: {accessToken, tokenType, expiresIn, scopes}}`; `400` if WSO2 refuses the secret |
 | `GET` | `/applications/:id/subscriptions` | `Authorization` | none | `200 {subscriptions}` |
-| `POST` | `/applications/:id/subscriptions` | `Authorization` | `{apiId, throttlingPolicy?}` | `201 {subscription}` |
+| `POST` | `/applications/:id/subscriptions` | `Authorization` | `{apiId, throttlingPolicy?}`; without a tier, `Unlimited` if the API offers it, else the API's first tier | `201 {subscription}` |
 | `DELETE` | `/applications/:id/subscriptions/:subscriptionId` | `Authorization` | none | `204` |
 
 ---
@@ -707,6 +758,8 @@ The session cookie is `Secure` whenever the request arrived over HTTPS
 | **Regenerate secret** returns WSO2's `500` (`900967 General Error`) | WSO2 4.7.0's key manager rejects the secret update (its log shows *Error while generating new consumer secret … status code: 400*), even when called directly on WSO2. Until that's sorted, use **Delete keys** and generate new ones. |
 | `/apis` and WSO2's own portals list no APIs after recreating the WSO2 container | WSO2's search index was empty while its database still said "indexed". `wso2-config/wso2-start.sh` now detects an empty index and has WSO2 rebuild it (about 30 seconds); the index lives on the `wso2am-470-solr` volume. |
 | WSO2 logs *Error while decrypting … for API* | The data was encrypted with a different `[encryption]` key. WSO2's image generates a random key in every new container; `wso2-start.sh` keeps one key on the database volume (or use `WSO2_ENCRYPTION_KEY` in `.env`). Re-run `scripts/seed-public-apis.sh` to re-store provider keys if needed. |
+| Gateway answers `429` with code 900802 | The application has used its own limit on that API: the per-application limit of a fair-share API, or its subscription tier. It resets at the time in the message; other applications are unaffected. |
+| Seed script fails moving subscriptions, or apps keep their old tier | The script moves subscriptions through the DevPortal API, which only sees applications owned by the account it signs in as. Run it with the backend's `WSO2_USERNAME` / `WSO2_PASSWORD`, and give that account the `Internal/subscriber` role. |
 | `/apis` returns an empty list | No APIs are published (or none are public) in WSO2 yet. |
 | Dashboard says "Something went wrong" | The dashboard can't reach the backend. Check `docker compose ps` and that `BACKEND_URL` points at it (compose: `http://backend:4000`). |
 | Login says *Too many attempts* for everyone at once | The backend is counting every visitor as the dashboard. Check that nginx sets `X-Real-IP` (it's in `deploy/nginx/opengate.conf`) and the backend has `TRUST_PROXY=1` (compose sets it). |
@@ -816,7 +869,9 @@ IP) go to **Users and Roles → Add User**, with the `Internal/creator` and
 - create the API (an OpenAPI file gives OpenGate its endpoint docs),
 - for an upstream that needs a key, set it under **Endpoints → Endpoint
   security → API Key**,
-- pick subscription tiers, deploy a revision to the **Default** gateway on the
+- pick subscription tiers (for a fair share of a provider key, first create a
+  subscription policy in the Admin Portal under **Rate Limiting Policies →
+  Subscription Policies** and offer only that one), deploy a revision to the **Default** gateway on the
   `gateway.yourdomain.com` vhost, set visibility to **Public**, and publish.
 
 ### 5. Check it
