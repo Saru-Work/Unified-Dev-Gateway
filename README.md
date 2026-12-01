@@ -140,7 +140,9 @@ scripts/seed-public-apis.sh   # needs curl and jq; safe to re-run
 | Agify | `/agify/1.0.0` | `/?name=alex` |
 | NasaAsteroids (key included) | `/nasa/neo/1.0.0` | `/neo/browse?size=2`, `/feed?start_date=2026-11-20` |
 
-Each is published with the Bronze, Silver, Gold and Unlimited tiers. The
+Each is published with the Bronze, Silver, Gold and Unlimited tiers, except
+APIs with a fair-share limit (NasaAsteroids), which offer only their
+per-application tier ([below](#apis-that-need-a-provider-key)). The
 gateway takes about 15 seconds to load new APIs, and answers `404` until
 then. Calls still need a subscribed app's access token ([§4.9](#49-call-a-subscribed-api)).
 The script uses `WSO2_URL`, `WSO2_USERNAME` and `WSO2_PASSWORD` (default
@@ -222,7 +224,15 @@ also moves existing subscriptions whose tier the API no longer offers onto it
 this works because the backend's WSO2 account owns every OpenGate application,
 so run the script as that account. Pick `appLimit` so a few applications can
 use the API fully at once: NASA's file allows 150 an hour each (6 × 150 =
-900), and 5 an hour on `DEMO_KEY`.
+900), and 5 an hour on `DEMO_KEY`. Together with the shared limit, NASA's
+`x-opengate` reads:
+
+```json
+"upstreamLimit": { "requests": 900, "per": "hour" },
+"appLimit": { "requests": 150, "per": "hour" },
+"providerKey": { …, "fallbackLimit": { "requests": 25, "per": "hour" },
+                    "fallbackAppLimit": { "requests": 5, "per": "hour" } }
+```
 
 What the seed script does with it:
 
@@ -502,8 +512,10 @@ default; switch to dark, or to follow your device, from the sidebar or
    4.7.0; see [§8](#8-troubleshooting).) The applications list
    can be searched by name, description or policy.
 5. Open an API and use **Subscribe** to let one of your applications call it
-   on a chosen tier. The application's page lists its subscriptions and
-   lets you unsubscribe.
+   on a chosen tier. APIs with a fair-share limit have just one tier, the
+   per-application limit (e.g. "150 an hour per app"), also shown as
+   **Per application** under **Details**. The application's page lists its
+   subscriptions and lets you unsubscribe.
 6. To call a subscribed API, use **Get access token** under the app's keys.
    Right after generating keys it's one click; later, paste the consumer
    secret. Send the token as `Authorization: Bearer <token>` to the API's
@@ -528,7 +540,9 @@ curl -sk https://localhost:8243/pizzashack/1.0.0/menu -H "Authorization: Bearer 
 A wrong secret gives `400`. A gateway `401` (`900901 Invalid Credentials`)
 means the token is missing or expired: note that the consumer key or secret
 themselves are not tokens. A gateway `403` means the app isn't subscribed to
-that API.
+that API. A `429` means a limit is used up: code 900800 is the API's shared
+limit across all developers, 900802 is your application's own (per-application
+or tier) limit on that API; wait until the time in the message.
 
 ### 4.10 See an application's usage
 
@@ -589,7 +603,7 @@ Base URL: `http://localhost:4000`. Request and response bodies are JSON.
 | `POST` | `/applications/:id/keys/:keyMappingId/regenerate-secret` | `Authorization` | none | `200 {key: {consumerKey, consumerSecret}}`, old secret revoked. Currently fails on WSO2 4.7.0 (see §8). |
 | `POST` | `/applications/:id/keys/:keyMappingId/token` | `Authorization` | `{consumerSecret}` | `200 {token: {accessToken, tokenType, expiresIn, scopes}}`; `400` if WSO2 refuses the secret |
 | `GET` | `/applications/:id/subscriptions` | `Authorization` | none | `200 {subscriptions}` |
-| `POST` | `/applications/:id/subscriptions` | `Authorization` | `{apiId, throttlingPolicy?}` | `201 {subscription}` |
+| `POST` | `/applications/:id/subscriptions` | `Authorization` | `{apiId, throttlingPolicy?}`; without a tier, `Unlimited` if the API offers it, else the API's first tier | `201 {subscription}` |
 | `DELETE` | `/applications/:id/subscriptions/:subscriptionId` | `Authorization` | none | `204` |
 
 ---
@@ -707,6 +721,8 @@ The session cookie is `Secure` whenever the request arrived over HTTPS
 | **Regenerate secret** returns WSO2's `500` (`900967 General Error`) | WSO2 4.7.0's key manager rejects the secret update (its log shows *Error while generating new consumer secret … status code: 400*), even when called directly on WSO2. Until that's sorted, use **Delete keys** and generate new ones. |
 | `/apis` and WSO2's own portals list no APIs after recreating the WSO2 container | WSO2's search index was empty while its database still said "indexed". `wso2-config/wso2-start.sh` now detects an empty index and has WSO2 rebuild it (about 30 seconds); the index lives on the `wso2am-470-solr` volume. |
 | WSO2 logs *Error while decrypting … for API* | The data was encrypted with a different `[encryption]` key. WSO2's image generates a random key in every new container; `wso2-start.sh` keeps one key on the database volume (or use `WSO2_ENCRYPTION_KEY` in `.env`). Re-run `scripts/seed-public-apis.sh` to re-store provider keys if needed. |
+| Gateway answers `429` with code 900802 | The application has used its own limit on that API: the per-application limit of a fair-share API, or its subscription tier. It resets at the time in the message; other applications are unaffected. |
+| Seed script fails moving subscriptions, or apps keep their old tier | The script moves subscriptions through the DevPortal API, which only sees applications owned by the account it signs in as. Run it with the backend's `WSO2_USERNAME` / `WSO2_PASSWORD`, and give that account the `Internal/subscriber` role. |
 | `/apis` returns an empty list | No APIs are published (or none are public) in WSO2 yet. |
 | Dashboard says "Something went wrong" | The dashboard can't reach the backend. Check `docker compose ps` and that `BACKEND_URL` points at it (compose: `http://backend:4000`). |
 | Login says *Too many attempts* for everyone at once | The backend is counting every visitor as the dashboard. Check that nginx sets `X-Real-IP` (it's in `deploy/nginx/opengate.conf`) and the backend has `TRUST_PROXY=1` (compose sets it). |
@@ -816,7 +832,9 @@ IP) go to **Users and Roles → Add User**, with the `Internal/creator` and
 - create the API (an OpenAPI file gives OpenGate its endpoint docs),
 - for an upstream that needs a key, set it under **Endpoints → Endpoint
   security → API Key**,
-- pick subscription tiers, deploy a revision to the **Default** gateway on the
+- pick subscription tiers (for a fair share of a provider key, first create a
+  subscription policy in the Admin Portal under **Rate Limiting Policies →
+  Subscription Policies** and offer only that one), deploy a revision to the **Default** gateway on the
   `gateway.yourdomain.com` vhost, set visibility to **Public**, and publish.
 
 ### 5. Check it
