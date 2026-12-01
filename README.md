@@ -1,4 +1,4 @@
-# OpenGate: Unified Dev Gateway
+# OpenGate: API Marketplace
 
 OpenGate is an **API marketplace** built on **WSO2 API Manager**. Developers
 sign up once, browse a documented catalog of APIs, and call any of them with
@@ -6,12 +6,29 @@ one set of credentials, instead of signing up with every provider. For APIs
 whose provider needs a key, OpenGate holds the key and the gateway adds it to
 each call, so developers never handle it.
 
+What makes it a marketplace rather than a portal:
+
+- **One account, one token, many APIs.** Subscribe an application to any API
+  in the catalog and call it with the same access token.
+- **Provider keys included.** OpenGate holds the upstream key; developers
+  never sign up with the provider or see its key.
+- **Fair use of shared quotas.** A shared limit protects each provider's
+  quota, and a per-application limit gives every application a fair share of
+  it ([details](#apis-that-need-a-provider-key)).
+- **Choosing an API.** Every API has endpoint docs with real example
+  responses, a live health status (operational, degraded or failing, from
+  real gateway traffic), and a popularity ranking by how many applications
+  use it. Developers can save APIs to come back to.
+- **Usage across everything.** Calls, errors, throttling and latency per
+  application or across all of a developer's applications, downloadable as
+  CSV.
+
 WSO2 does the heavy lifting (security, subscriptions, rate limits, the
-gateway). OpenGate is the front door: accounts, the catalog and its docs,
-self-service applications, keys and tokens, and per-application usage. It
-does all the WSO2 work with its own service account and records who owns each
-application, so every developer sees only their own and never needs a WSO2
-login.
+gateway). OpenGate is the storefront: accounts, the catalog and its docs,
+self-service applications, keys and tokens, and usage. It does all the WSO2
+work with its own service account and records who owns each application, so
+every developer sees only their own and never needs a WSO2 login. (The
+repository is still named *Unified Dev Gateway*.)
 
 ```
  Browser ──▶ dashboard (:3000) ──▶ backend (:4000) ──▶ WSO2 DevPortal API (:9443)
@@ -29,9 +46,11 @@ internals (layers, data model, security, error handling), see
 
 > **Status:** the backend API and the dashboard work end to end with WSO2
 > 4.7.0 (the backend's tests use a fake WSO2; [ARCHITECTURE.md §5](ARCHITECTURE.md#5-wso2-api-manager)
-> lists what has been run live). The dashboard on `:3000` covers sign-up and
-> sign-in, the API catalog with per-endpoint docs, applications, subscriptions,
-> keys and access tokens, usage charts, and a user guide at `/docs`. This
+> lists what has been run live; fair-share limits haven't been yet). The
+> dashboard on `:3000` covers sign-up and sign-in, the API catalog with
+> per-endpoint docs, health, popularity and saved APIs, applications,
+> subscriptions, keys and access tokens, usage per application and across all
+> of them (with CSV export), and a user guide at `/docs`. This
 > guide uses the HTTP API (`curl`) so every step is visible; the same flow
 > works in the dashboard (see [§4.8](#48-using-the-dashboard)).
 
@@ -490,16 +509,23 @@ default; switch to dark, or to follow your device, from the sidebar or
 
 1. **Create an account** (or **Sign in**). You land on **Overview**: your
    numbers (applications, subscriptions, apps with keys, APIs available), a
-   getting-started checklist that ticks itself off, your recent applications
-   and featured APIs. You stay signed in for 30 days from your last
+   getting-started checklist that ticks itself off, your recent applications,
+   a link to your usage, and the **most used APIs** (or featured ones until
+   enough applications use the catalog). You stay signed in for 30 days from your last
    visit; the dashboard renews the 15-minute OpenGate token in the
    background. Signing out, or changing your password, ends your sessions
    on other devices.
 2. **API catalog** lists the public APIs in WSO2, with an icon and colour per
-   category. Search by name, description, context or tag, or filter by
-   category. Open one to see its **Endpoints**: each one's
+   category. Search by name, description, context or tag, filter by
+   category, sort by **most used** (how many applications use each API), or
+   show only your **Saved** APIs. APIs with a problem carry a health badge
+   (**Degraded** or **Failing**), worked out from real calls through the
+   gateway over the last few hours; APIs whose provider key is handled show
+   **Key included**. Open one to see its **Endpoints**: each one's
    parameters, request body, example responses, and a ready-to-copy `curl`
-   that goes through the gateway.
+   that goes through the gateway. The API's page also shows its health,
+   success rate and average latency, any shared and per-application limits,
+   and a button to save it.
 3. **Settings** is where you **change your password**. There's no WSO2
    token to paste: the backend handles WSO2 itself ([§4.4](#44-how-opengate-talks-to-wso2)).
 4. **Applications → New application** creates the app in WSO2 and opens its
@@ -520,6 +546,10 @@ default; switch to dark, or to follow your device, from the sidebar or
    Right after generating keys it's one click; later, paste the consumer
    secret. Send the token as `Authorization: Bearer <token>` to the API's
    gateway URL (shown on the API's page). Tokens last an hour.
+7. **Usage** shows calls from all of your applications together, with the
+   same charts and breakdowns as an application's own page
+   ([§4.10](#410-see-an-applications-usage)), and **Download CSV** for the
+   chosen range.
 
 ### 4.9 Call a subscribed API
 
@@ -549,7 +579,14 @@ or tier) limit on that API; wait until the time in the message.
 Each application's page has a **Usage** section: calls, error rate, throttled
 calls (`429`), p95 and average latency, a chart of calls per hour (24 hours)
 or per day (7 or 30 days), and breakdowns by API and by response status. The
-same data is at `GET /applications/:id/usage?range=24h|7d|30d`.
+same data is at `GET /applications/:id/usage?range=24h|7d|30d`. The
+**Usage** page in the sidebar covers all of your applications at once
+(`GET /usage`), and **Download CSV** (`GET /usage.csv`) exports it with one
+row per hour or day, application, API and status.
+
+The same gateway events power the marketplace's catalog signals: each API's
+health (`GET /apis/health`) and how many applications use it
+(`GET /apis/popular`), across all developers.
 
 How it's collected: `wso2-config/wso2-start.sh` turns on WSO2's `elk`
 analytics, so the gateway writes one JSON event per call to
