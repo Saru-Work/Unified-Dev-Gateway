@@ -5,6 +5,7 @@ import { ThemeSwitcher } from "@/app/ui/theme-switcher";
 import { requireUser } from "@/lib/session";
 import { parseTheme, THEME_COOKIE } from "@/lib/theme";
 import { PasswordForm } from "./password-form";
+import { SignOutEverywhere } from "./sign-out-everywhere";
 
 export const metadata: Metadata = { title: "Settings · OpenGate" };
 
@@ -61,6 +62,19 @@ export default async function SettingsPage() {
       <Section title="Password" description={<>Change the password for <strong>{user.email}</strong>.</>}>
         <div className="max-w-md">
           <PasswordForm />
+        </div>
+      </Section>
+
+      <Section
+        title="Sessions"
+        description="Lost a device, or signed in somewhere you shouldn't have? End every session at once."
+      >
+        <div className="flex max-w-md flex-col gap-3">
+          <p className="text-sm text-muted">
+            Every browser signed in to this account is signed out straight away,
+            including this one. Your applications and their keys keep working.
+          </p>
+          <SignOutEverywhere />
         </div>
       </Section>
     </>
