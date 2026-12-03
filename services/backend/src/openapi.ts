@@ -329,6 +329,15 @@ export const openApiDocument = {
         responses: { "204": ok("Signed out"), "400": errors["400"], "429": error("Too many requests") },
       },
     },
+    "/auth/logout-all": {
+      post: {
+        summary: "Sign out everywhere",
+        description:
+          "Ends every session the signed-in user has, including this one. Their access tokens stop working at once and their refresh tokens can't be used again.",
+        security: user,
+        responses: { "204": ok("Signed out everywhere"), "401": errors["401"], "429": error("Too many requests") },
+      },
+    },
     "/auth/me": {
       get: {
         summary: "The signed-in user",

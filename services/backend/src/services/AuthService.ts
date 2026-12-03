@@ -93,6 +93,11 @@ export class AuthService {
     await this.refreshTokens.revoke(refreshToken);
   }
 
+  /** Ends every sign-in the user has, this one included, access tokens and all. */
+  async logoutEverywhere(userId: string): Promise<void> {
+    await this.refreshTokens.revokeAllForUser(userId);
+  }
+
   /**
    * Replaces the user's password after checking the current one, and signs
    * out every other session at once, access tokens included (the one

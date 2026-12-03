@@ -36,6 +36,7 @@ export function createAuthRouter(
   router.post("/login", credentialLimiter, controller.login);
   router.post("/refresh", refreshLimiter, controller.refresh);
   router.post("/logout", refreshLimiter, controller.logout);
+  router.post("/logout-all", authenticate, refreshLimiter, controller.logoutEverywhere);
   router.get("/me", authenticate, controller.me);
   // Rate-limited too: it's another way to test guesses of the current password.
   router.post("/password", authenticate, credentialLimiter, controller.changePassword);

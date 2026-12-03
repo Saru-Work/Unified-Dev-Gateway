@@ -41,6 +41,11 @@ export class AuthController {
     res.status(204).end();
   };
 
+  logoutEverywhere = async (_req: Request, res: Response) => {
+    await this.service.logoutEverywhere(res.locals.userId as string);
+    res.status(204).end();
+  };
+
   changePassword = async (req: Request, res: Response) => {
     const { currentPassword, newPassword, refreshToken } = (req.body ?? {}) as Record<
       string,

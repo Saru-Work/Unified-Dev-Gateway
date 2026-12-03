@@ -267,4 +267,48 @@ describe("access tokens and sign-ins", () => {
       .sign(new TextEncoder().encode(TEST_SECRET));
     assert.equal((await me(legacy)).status, 200);
   });
+
+  it("signs out everywhere with POST /auth/logout-all", async () => {
+    const first = await signIn();
+    const second = await server.post("/auth/login", { email: first.email, password: first.password });
+    const res = await server.post("/auth/logout-all", undefined, {
+      authorization: `Bearer ${first.accessToken}`,
+    });
+    assert.equal(res.status, 204);
+    // Every sign-in ends, this one included: access and refresh tokens alike.
+    for (const session of [first, second.body]) {
+      assert.equal((await me(session.accessToken)).status, 401);
+      assert.equal((await refresh(session.refreshToken)).status, 401);
+    }
+  });
+
+  it("leaves other users signed in when one signs out everywhere", async () => {
+    const leaving = await signIn();
+    const staying = await signIn();
+    await server.post("/auth/logout-all", undefined, {
+      authorization: `Bearer ${leaving.accessToken}`,
+    });
+    assert.equal((await me(staying.accessToken)).status, 200);
+    assert.equal((await refresh(staying.refreshToken)).status, 200);
+  });
+
+  it("requires a live access token to sign out everywhere", async () => {
+    assert.equal((await server.post("/auth/logout-all", undefined)).status, 401);
+    const login = await signIn();
+    await server.post("/auth/logout", { refreshToken: login.refreshToken });
+    const res = await server.post("/auth/logout-all", undefined, {
+      authorization: `Bearer ${login.accessToken}`,
+    });
+    assert.equal(res.status, 401);
+  });
+
+  it("lets you sign in again after signing out everywhere", async () => {
+    const login = await signIn();
+    await server.post("/auth/logout-all", undefined, {
+      authorization: `Bearer ${login.accessToken}`,
+    });
+    const again = await server.post("/auth/login", { email: login.email, password: login.password });
+    assert.equal(again.status, 200);
+    assert.equal((await me(again.body.accessToken)).status, 200);
+  });
 });
