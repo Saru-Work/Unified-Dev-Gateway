@@ -165,3 +165,36 @@ describe("sessions after a password change", () => {
     assert.equal((await refresh(victim.refreshToken)).status, 200);
   });
 });
+
+// A fresh server again, for the same rate-limit reason.
+describe("access tokens and sign-ins", () => {
+  let server: TestServer;
+  let n = 0;
+  before(async () => {
+    server = await startTestServer();
+  });
+  after(() => server.close());
+
+  async function signIn(email = `a${n++}@example.com`, password = "password123") {
+    await server.post("/auth/register", { email, password });
+    const res = await server.post("/auth/login", { email, password });
+    assert.equal(res.status, 200);
+    return { ...res.body, email, password };
+  }
+
+  const refresh = (refreshToken: unknown) => server.post("/auth/refresh", { refreshToken });
+
+  it("ties each access token to its sign-in, across refreshes", async () => {
+    const login = await signIn();
+    const first = await server.tokens.verify(login.accessToken);
+    const family = server.refreshTokens.records.at(-1)!.familyId;
+    assert.equal(first.sessionId, family);
+
+    const next = await refresh(login.refreshToken);
+    assert.equal((await server.tokens.verify(next.body.accessToken)).sessionId, family);
+
+    // A second sign-in is a different session.
+    const other = await server.post("/auth/login", { email: login.email, password: login.password });
+    assert.notEqual((await server.tokens.verify(other.body.accessToken)).sessionId, family);
+  });
+});

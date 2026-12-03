@@ -4,7 +4,7 @@ import type {
 } from "../repositories/UserRepository";
 import type { PasswordHasher } from "../security/PasswordHasher";
 import type { UserTokenService } from "../security/UserTokenService";
-import type { RefreshTokenService } from "../security/RefreshTokenService";
+import type { IssuedRefreshToken, RefreshTokenService } from "../security/RefreshTokenService";
 import { AppError } from "../errors/AppError";
 
 const MONGO_DUPLICATE_KEY = 11000;
@@ -39,12 +39,9 @@ export class AuthService {
     return this.result(user, refresh);
   }
 
-  private async result(
-    user: PublicUser,
-    refresh: { token: string; expiresIn: number },
-  ): Promise<LoginResult> {
+  private async result(user: PublicUser, refresh: IssuedRefreshToken): Promise<LoginResult> {
     return {
-      accessToken: await this.tokens.issue(user.id),
+      accessToken: await this.tokens.issue(user.id, refresh.familyId),
       tokenType: "Bearer",
       expiresIn: this.tokens.expiresInSeconds,
       refreshToken: refresh.token,
@@ -82,13 +79,13 @@ export class AuthService {
 
   /** Exchanges a refresh token for a new access token and the next refresh token. */
   async refresh(refreshToken: string): Promise<LoginResult> {
-    const { userId, token, expiresIn } = await this.refreshTokens.rotate(refreshToken);
+    const { userId, ...next } = await this.refreshTokens.rotate(refreshToken);
     const user = await this.users.findById(userId);
     if (!user) {
-      await this.refreshTokens.revoke(token);
+      await this.refreshTokens.revoke(next.token);
       throw new AppError(401, "Invalid or expired refresh token");
     }
-    return this.result(user, { token, expiresIn });
+    return this.result(user, next);
   }
 
   /** Ends the sign-in the refresh token belongs to. */

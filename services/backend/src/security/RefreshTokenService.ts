@@ -17,6 +17,8 @@ export interface RefreshTokenOptions {
 export interface IssuedRefreshToken {
   token: string;
   expiresIn: number;
+  /** The sign-in the token belongs to; access tokens carry it as `sid`. */
+  familyId: string;
 }
 
 const INVALID = "Invalid or expired refresh token";
@@ -54,7 +56,7 @@ export class RefreshTokenService {
       tokenHash: hash(token),
       expiresAt: new Date(this.now().getTime() + this.ttlSeconds * 1000),
     });
-    return { token, expiresIn: this.ttlSeconds };
+    return { token, expiresIn: this.ttlSeconds, familyId };
   }
 
   /** Uses up `token` and returns its user and the next token. Throws 401 if it can't be used. */

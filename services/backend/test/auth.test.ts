@@ -103,7 +103,7 @@ describe("auth", () => {
   it("rejects a token signed with a different secret", async () => {
     const forged = await new UserTokenService(
       "another-secret-that-is-also-32-bytes-long",
-    ).issue("1");
+    ).issue("1", "session-1");
     const res = await server.get("/auth/me", {
       authorization: `Bearer ${forged}`,
     });
