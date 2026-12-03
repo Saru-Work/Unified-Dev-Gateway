@@ -220,7 +220,12 @@ export default function DocsPage() {
               </li>
               <li>
                 <strong>Password</strong>: change it under <strong>Settings → Password</strong>.
-                You&apos;ll need your current one.
+                You&apos;ll need your current one. Your other devices are signed out straight away.
+              </li>
+              <li>
+                <strong>Sign out everywhere</strong>: lost a device? <strong>Settings → Sessions</strong>{" "}
+                ends every session on your account at once, this one included. Your applications and
+                their keys keep working.
               </li>
               <li>
                 <strong>Appearance</strong>: light, dark, or follow your device, from the
@@ -564,7 +569,7 @@ curl -s $API/applications/$APP/keys/$MAPPING/token -H "$AUTH" \\
                 </tr>
                 <tr>
                   <td>Sent back to sign in</td>
-                  <td>You signed out, changed your password on another device, or haven&apos;t visited in 30 days. Sign in again and you&apos;ll return to where you were.</td>
+                  <td>You signed out, signed out everywhere, changed your password on another device, or haven&apos;t visited in 30 days. Sign in again and you&apos;ll return to where you were.</td>
                 </tr>
               </tbody>
             </table>

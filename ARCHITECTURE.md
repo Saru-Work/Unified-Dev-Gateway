@@ -164,8 +164,9 @@ All bodies are JSON. Errors always have the shape `{ "message": string, "details
 | `GET`  | `/apis/:id/operations` | none | Reads `GET /apis/{id}/swagger` and flattens it with `services/apiOperations.ts` into `{ operations: [{ method, path, summary?, description?, parameters, requestBody?, responses }] }`. Handles OpenAPI 3 and Swagger 2, path-level parameters, and local `$ref`s (with a depth limit against cycles). |
 | `POST` | `/auth/register` | none, rate-limited | `{ email, password }` → `201 { user }`. Password ≥ 8 chars. Email is trimmed and lowercased. Duplicate → `409`. |
 | `POST` | `/auth/login` | none, rate-limited | `{ email, password }` → `{ accessToken, tokenType: "Bearer", expiresIn: 900, user }`. Unknown user and wrong password both give the same `401`. |
+| `POST` | `/auth/logout-all` | OpenGate JWT | `204`. Revokes every refresh-token family the user has, the caller's included, so all their access tokens stop working at once. |
 | `GET`  | `/auth/me` | OpenGate JWT | `{ user }` |
-| `POST` | `/auth/password` | OpenGate JWT, rate-limited | `{ currentPassword, newPassword }` → `204`. Wrong current password → `403` (checked first); new one needs 8+ chars and must differ. Issued tokens stay valid until they expire. |
+| `POST` | `/auth/password` | OpenGate JWT, rate-limited | `{ currentPassword, newPassword, refreshToken? }` → `204`. Wrong current password → `403` (checked first); new one needs 8+ chars and must differ. Every other session ends at once; the one `refreshToken` belongs to stays. |
 | `GET` | `/saved-apis` | OpenGate JWT | `{ apis: [{ apiId, savedAt }] }`, newest first |
 | `PUT` | `/saved-apis/:apiId` | OpenGate JWT | `204`, idempotent. Reads the API from WSO2 first, so only public ones can be saved. |
 | `DELETE` | `/saved-apis/:apiId` | OpenGate JWT | `204`, idempotent. Doesn't call WSO2, so a retired API can still be removed. |
@@ -237,8 +238,13 @@ POST /auth/register
 
 POST /auth/login
   AuthService.login                users.findCredentials (selects +passwordHash)
-                                   argon2.verify → tokens.issue(user.id) → 15-minute JWT
-                                   refreshTokens.issue(user.id) → new family, 30-day token
+                                   argon2.verify → refreshTokens.issue(user.id) → new family, 30-day token
+                                   tokens.issue(user.id, familyId) → 15-minute JWT, sid = family
+
+Any route behind requireAuth
+  requireAuth                      tokens.verify → { userId, sessionId (sid) }
+                                   refreshTokens.isActive(sid, userId): a token in the family
+                                   that's neither revoked nor expired, else 401 "Session has ended"
 
 POST /auth/refresh
   RefreshTokenService.rotate       findByHash(sha256) → reject revoked/expired
@@ -314,9 +320,9 @@ otherwise come back as a 500.
 | Concern | Implementation |
 |---------|----------------|
 | Password storage | argon2 (library defaults, argon2id) |
-| Session tokens | HS256 JWT via `jose`: `iss=opengate`, `aud=opengate-backend`, `sub=<userId>`, 15-minute expiry. Verification pins the algorithm and requires `sub`, `iat` and `exp`. `JWT_SECRET` must be at least 32 bytes or startup fails. |
-| Refresh tokens | 32 random bytes, stored only as a SHA-256 hash in `refreshtokens` (TTL index on `expiresAt`). Single use and rotated: each sign-in is a family; reusing a spent token more than 30 seconds after its first use revokes the family. Logout revokes the family; a password change revokes all of the user's families but the caller's. |
-| Brute force | `express-rate-limit` on `/auth/register`, `/auth/login` and `/auth/password`: 20 requests per 15 minutes per IP for each route (in memory, per instance). `/auth/refresh` and `/auth/logout` allow 300, since a refresh token can't be guessed. The client IP comes from `X-Forwarded-For` only with `TRUST_PROXY`; the dashboard forwards nginx's `X-Real-IP`. On a server, nginx also rate-limits WSO2's `/oauth2/token` and `/commonauth`. |
+| Session tokens | HS256 JWT via `jose`: `iss=opengate`, `aud=opengate-backend`, `sub=<userId>`, `sid=<refresh-token family>`, 15-minute expiry. Verification pins the algorithm and requires `sub`, `iat` and `exp`. `requireAuth` also checks that the `sid` family is still live (one indexed lookup per request), so signing out, a password change or a detected refresh-token theft ends that sign-in's access tokens at once. Tokens without `sid` (issued before it existed) skip that check until they expire. `JWT_SECRET` must be at least 32 bytes or startup fails. |
+| Refresh tokens | 32 random bytes, stored only as a SHA-256 hash in `refreshtokens` (TTL index on `expiresAt`). Single use and rotated: each sign-in is a family; reusing a spent token more than 30 seconds after its first use revokes the family. Logout revokes the family; `/auth/logout-all` revokes all of the user's families; a password change revokes all of them but the caller's. |
+| Brute force | `express-rate-limit` on `/auth/register`, `/auth/login` and `/auth/password`: 20 requests per 15 minutes per IP for each route (in memory, per instance). `/auth/refresh`, `/auth/logout` and `/auth/logout-all` allow 300, since a refresh token can't be guessed. The client IP comes from `X-Forwarded-For` only with `TRUST_PROXY`; the dashboard forwards nginx's `X-Real-IP`. On a server, nginx also rate-limits WSO2's `/oauth2/token` and `/commonauth`. |
 | User enumeration | Login gives the same 401 for an unknown email and a wrong password. Another user's application gives 404, not 403. |
 | Input handling | JSON body limit 100 kB. Credentials must be strings. Malformed JSON → 400. |
 | Tenant isolation | Every application query is scoped by `ownerId` from the verified JWT. |
@@ -414,7 +420,8 @@ came over HTTPS, per `X-Forwarded-Proto`, or with `SESSION_COOKIE_SECURE=true`),
 `refreshExpiresIn` (30 days). `lib/session-cookies.ts` holds the names and
 options, shared by the proxy and the Server Actions. Signing out posts the
 refresh token to `/auth/logout`; changing the password sends it along so
-this session survives while the others are revoked. There's no WSO2 token in the dashboard; the backend
+this session survives while the others are revoked. *Settings → Sessions* calls
+`/auth/logout-all`, clears both cookies and lands on `/login?signedOut=everywhere`. There's no WSO2 token in the dashboard; the backend
 has its own. A second, readable cookie, `opengate_theme` (`light`, `dark` or
 `system`; light if missing), is read by the root layout to set
 `<html data-theme>`, so the server renders the chosen theme with no flash.
@@ -549,7 +556,7 @@ layout itself, such as the backend being unreachable.
 | Provider keys | One provider key per API, shared by every developer. A shared limit protects the provider's quota and a fair-share limit caps each application, but these are fixed numbers: a developer with several applications gets several shares, and spare quota isn't lent to busy applications. Query-parameter keys are appended after a caller's own. The fair-share tier and subscription move are untested against a live WSO2 4.7.0. | Verify on the compose stack; per-developer limits once there are organisations; prefer header keys. |
 | WSO2 credentials | The backend acts as one WSO2 account (default `admin`, via the password grant), so all apps share it and names are unique across users. | Use a dedicated least-privilege WSO2 user. Consider per-user WSO2 subscribers if apps must be separated in WSO2 itself. |
 | Application lifecycle | Keys use the client-credentials grant only; no API keys. Regenerating a secret fails on WSO2 4.7.0; deleting the keys and generating new ones is the workaround, but it revokes existing tokens with no overlap. The automated tests use a fake WSO2. | Find why WSO2 4.7.0's key manager rejects the secret update. Configurable grant types. Automate an end-to-end test against the compose stack. |
-| Sessions | Access tokens can't be revoked, so a signed-out or password-changed session keeps API access for up to 15 minutes. Refresh tokens slide (30 days from last use) with no absolute limit. | A per-user token version checked in `requireAuth` if instant revocation matters; an absolute family lifetime. |
+| Sessions | Refresh tokens slide (30 days from last use) with no absolute limit. There's no list of active sessions to end one at a time. The live-session check in `requireAuth` adds a database read to every authenticated request. | An absolute family lifetime; a sessions list (device, last used) in Settings; cache the check briefly if the read ever shows up in latency. |
 | Rate limiting | Kept in memory per instance. | Move to a shared store (e.g. Redis) once there's more than one backend instance. |
 | Hosting | One VPS, WSO2 on embedded H2, backups by hand. WSO2's public-hostname settings are untested live. | Verify on the first deploy; move WSO2 to PostgreSQL; scripted backups. |
 | `/apis` | Unauthenticated and sends no WSO2 token, so only public APIs show up. | Decide on visibility, then forward the right credentials. |
