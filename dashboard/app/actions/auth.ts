@@ -124,8 +124,27 @@ export async function changePassword(
   }
 
   return {
-    success: "Password changed. Other devices are signed out within 15 minutes.",
+    success: "Password changed. Your other devices have been signed out.",
   };
+}
+
+/** Ends every session the user has (this browser included) and returns to /login. */
+export async function logoutEverywhere(): Promise<FormState> {
+  const { token } = await requireUser();
+  let ended = "everywhere";
+  try {
+    await backend("/auth/logout-all", { method: "POST", token, clientIp: await clientIp() });
+  } catch (err) {
+    // Already signed out (e.g. from another device): finish signing out here.
+    if (!(err instanceof BackendError && err.status === 401)) {
+      return { error: tooMany(err) ?? describeError(err) };
+    }
+    ended = "expired";
+  }
+  const jar = await cookies();
+  jar.delete(SESSION_COOKIE);
+  jar.delete(REFRESH_COOKIE);
+  redirect(ended === "everywhere" ? "/login?signedOut=everywhere" : "/login?expired=1");
 }
 
 export async function logout() {

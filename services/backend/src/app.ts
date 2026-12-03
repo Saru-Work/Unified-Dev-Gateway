@@ -65,15 +65,11 @@ const POPULAR_LIMIT = 100;
 
 /** Builds the Express app from its dependencies, so tests can inject fakes. */
 export function createApp(deps: AppDependencies) {
-  const authenticate = requireAuth(deps.tokens);
+  const refreshTokens = new RefreshTokenService(deps.refreshTokens, deps.refreshTokenOptions);
+  const authenticate = requireAuth(deps.tokens, refreshTokens);
   const wso2 = new RetryWithFreshToken(deps.wso2, deps.wso2Token);
   const authController = new AuthController(
-    new AuthService(
-      deps.users,
-      deps.passwords,
-      deps.tokens,
-      new RefreshTokenService(deps.refreshTokens, deps.refreshTokenOptions),
-    ),
+    new AuthService(deps.users, deps.passwords, deps.tokens, refreshTokens),
   );
   const applicationService = new Wso2ApplicationService(wso2, deps.applications);
   const appController = new ApplicationController(

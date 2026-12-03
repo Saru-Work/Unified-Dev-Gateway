@@ -394,7 +394,10 @@ second grace for parallel requests) is treated as theft and ends that
 session everywhere. Refresh tokens last 30 days from their last use;
 `POST /auth/logout` with the same body ends the session, and changing the
 password ends every session except the one whose `refreshToken` you send
-with it. Check who you are:
+with it. `POST /auth/logout-all` (with the access token) ends every
+session, this one included. Ending a session takes effect at once: its
+access tokens stop working too, not just its refresh token. Check who you
+are:
 
 ```bash
 curl -s $API/auth/me -H "Authorization: Bearer $TOKEN"
@@ -619,9 +622,12 @@ Base URL: `http://localhost:4000`. Request and response bodies are JSON.
 | `GET` | `/apis/:id` | none | none | `200` WSO2 API details |
 | `GET` | `/apis/:id/operations` | none | none | `200 {operations}`: each endpoint's method, path, summary, parameters, request body fields and example responses, from the API's OpenAPI definition |
 | `POST` | `/auth/register` | none | `{email, password}` | `201 {user}` |
-| `POST` | `/auth/login` | none | `{email, password}` | `200 {accessToken, tokenType, expiresIn, user}` |
+| `POST` | `/auth/login` | none | `{email, password}` | `200 {accessToken, tokenType, expiresIn, refreshToken, refreshExpiresIn, user}` |
+| `POST` | `/auth/refresh` | none | `{refreshToken}` | `200`, same as login; the refresh token is used up |
+| `POST` | `/auth/logout` | none | `{refreshToken}` | `204`; ends that session |
+| `POST` | `/auth/logout-all` | `Authorization` | none | `204`; ends every session, this one included |
 | `GET` | `/auth/me` | `Authorization` | none | `200 {user}` |
-| `POST` | `/auth/password` | `Authorization` | `{currentPassword, newPassword}` | `204` |
+| `POST` | `/auth/password` | `Authorization` | `{currentPassword, newPassword, refreshToken?}` | `204`; ends every other session |
 | `GET` | `/saved-apis` | `Authorization` | none | `200 {apis: [{apiId, savedAt}]}`, newest first |
 | `PUT` | `/saved-apis/:apiId` | `Authorization` | none | `204`; `404` if the API isn't in the catalog |
 | `DELETE` | `/saved-apis/:apiId` | `Authorization` | none | `204` |
@@ -753,6 +759,7 @@ The session cookie is `Secure` whenever the request arrived over HTTPS
 | Every call returns `502 WSO2 is unreachable` | WSO2 isn't up or `WSO2_BASE_URL` is wrong. Inside compose the host is `wso2am`, not `localhost`. |
 | WSO2 calls fail with certificate errors | Set `WSO2_ALLOW_SELF_SIGNED=true` (compose already does). |
 | `401 Invalid or expired token` after a while | OpenGate access tokens last 15 minutes. Swap your refresh token at `/auth/refresh`, or log in again. |
+| `401 Session has ended. Sign in again.` | That session was signed out (logout, *sign out everywhere*, or a password change elsewhere). Log in again. |
 | `502 OpenGate couldn't authenticate with WSO2` | The backend couldn't get its WSO2 token. Check `WSO2_USERNAME` / `WSO2_PASSWORD` and the backend log line *Failed to get a WSO2 token* ([§4.4](#44-how-opengate-talks-to-wso2)). |
 | WSO2 calls return `403` | OpenGate's WSO2 account lacks permission. Give it the `Internal/subscriber` role. |
 | **Regenerate secret** returns WSO2's `500` (`900967 General Error`) | WSO2 4.7.0's key manager rejects the secret update (its log shows *Error while generating new consumer secret … status code: 400*), even when called directly on WSO2. Until that's sorted, use **Delete keys** and generate new ones. |

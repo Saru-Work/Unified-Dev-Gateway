@@ -102,6 +102,12 @@ export class InMemoryRefreshTokenRepository implements IRefreshTokenRepository {
       if (r.userId === userId && r.familyId !== exceptFamilyId) r.revokedAt ??= at;
     }
   }
+
+  async isFamilyActive(familyId: string, userId: string, at: Date): Promise<boolean> {
+    return this.records.some(
+      (r) => r.familyId === familyId && r.userId === userId && !r.revokedAt && r.expiresAt > at,
+    );
+  }
 }
 
 /** A clock tests can move forward. */

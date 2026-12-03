@@ -63,7 +63,6 @@ Built-in protections:
 
 WHAT IT CAN'T DO YET
 --------------------
-  - No "stay logged in": sessions last 15 minutes, then you sign in again.
   - Regenerating a consumer secret fails on WSO2 4.7.0; delete the keys and
     generate new ones instead.
   - All applications live under one WSO2 account, so application names must

@@ -6,7 +6,7 @@ import { AuthForm } from "../auth-form";
 export const metadata: Metadata = { title: "Sign in · OpenGate" };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
-  const { expired, next } = await searchParams;
+  const { expired, next, signedOut } = await searchParams;
 
   return (
     <>
@@ -14,8 +14,10 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         <h1 className="display text-4xl">Sign in</h1>
         <p className="text-sm text-muted">Welcome back. Use the email you signed up with.</p>
       </div>
-      {expired && (
-        <p className="notice-info">Your session has expired. Please sign in again.</p>
+      {signedOut === "everywhere" ? (
+        <p className="notice-info">You&apos;ve been signed out on every device.</p>
+      ) : (
+        expired && <p className="notice-info">Your session has expired. Please sign in again.</p>
       )}
       <AuthForm
         action={login}

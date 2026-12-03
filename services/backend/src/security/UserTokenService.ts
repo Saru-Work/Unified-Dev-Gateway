@@ -1,5 +1,15 @@
 import { SignJWT, jwtVerify } from "jose";
 
+export interface VerifiedUserToken {
+  userId: string;
+  /**
+   * The sign-in (refresh-token family) the token was issued for, so it can be
+   * rejected as soon as that sign-in ends. Missing only from tokens issued
+   * before this claim existed, which expire within 15 minutes.
+   */
+  sessionId?: string;
+}
+
 export class UserTokenService {
   private readonly key: Uint8Array;
   private readonly issuer = "opengate";
@@ -13,8 +23,8 @@ export class UserTokenService {
     this.key = new TextEncoder().encode(secret);
   }
 
-  issue(userId: string): Promise<string> {
-    return new SignJWT({})
+  issue(userId: string, sessionId: string): Promise<string> {
+    return new SignJWT({ sid: sessionId })
       .setProtectedHeader({ alg: "HS256" })
       .setSubject(userId)
       .setIssuer(this.issuer)
@@ -24,7 +34,7 @@ export class UserTokenService {
       .sign(this.key);
   }
 
-  async verify(token: string): Promise<string> {
+  async verify(token: string): Promise<VerifiedUserToken> {
     const { payload } = await jwtVerify(token, this.key, {
       algorithms: ["HS256"],
       issuer: this.issuer,
@@ -34,6 +44,10 @@ export class UserTokenService {
     if (!payload.sub) {
       throw new Error("Invalid token subject!");
     }
-    return payload.sub;
+    const { sid } = payload;
+    if (sid !== undefined && (typeof sid !== "string" || !sid)) {
+      throw new Error("Invalid token session!");
+    }
+    return { userId: payload.sub, ...(sid && { sessionId: sid }) };
   }
 }
