@@ -1,6 +1,7 @@
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { startTestServer, type TestServer } from "./helpers";
+import { SignJWT } from "jose";
+import { startTestServer, TEST_SECRET, type TestServer } from "./helpers";
 
 describe("sessions (refresh tokens)", () => {
   let server: TestServer;
@@ -166,14 +167,14 @@ describe("sessions after a password change", () => {
   });
 });
 
-// A fresh server again, for the same rate-limit reason.
+// A fresh server for each test here, for the same rate-limit reason.
 describe("access tokens and sign-ins", () => {
   let server: TestServer;
   let n = 0;
-  before(async () => {
+  beforeEach(async () => {
     server = await startTestServer();
   });
-  after(() => server.close());
+  afterEach(() => server.close());
 
   async function signIn(email = `a${n++}@example.com`, password = "password123") {
     await server.post("/auth/register", { email, password });
@@ -196,5 +197,74 @@ describe("access tokens and sign-ins", () => {
     // A second sign-in is a different session.
     const other = await server.post("/auth/login", { email: login.email, password: login.password });
     assert.notEqual((await server.tokens.verify(other.body.accessToken)).sessionId, family);
+  });
+
+  const me = (accessToken: string) =>
+    server.get("/auth/me", { authorization: `Bearer ${accessToken}` });
+
+  it("rejects an access token as soon as its sign-in signs out", async () => {
+    const login = await signIn();
+    assert.equal((await me(login.accessToken)).status, 200);
+    await server.post("/auth/logout", { refreshToken: login.refreshToken });
+    const res = await me(login.accessToken);
+    assert.equal(res.status, 401);
+    assert.match(res.body.message, /Session has ended/);
+  });
+
+  it("keeps other sign-ins' access tokens working when one signs out", async () => {
+    const first = await signIn();
+    const second = await server.post("/auth/login", { email: first.email, password: first.password });
+    await server.post("/auth/logout", { refreshToken: first.refreshToken });
+    assert.equal((await me(second.body.accessToken)).status, 200);
+  });
+
+  it("rejects other sessions' access tokens at once after a password change", async () => {
+    const current = await signIn();
+    const other = await server.post("/auth/login", { email: current.email, password: current.password });
+    const res = await server.post(
+      "/auth/password",
+      { currentPassword: current.password, newPassword: "new-password-1", refreshToken: current.refreshToken },
+      { authorization: `Bearer ${current.accessToken}` },
+    );
+    assert.equal(res.status, 204);
+    assert.equal((await me(other.body.accessToken)).status, 401);
+    assert.equal((await me(current.accessToken)).status, 200);
+  });
+
+  it("rejects access tokens of a sign-in revoked for refresh-token reuse", async () => {
+    const login = await signIn();
+    const next = await refresh(login.refreshToken);
+    server.clock.advance(60);
+    assert.equal((await refresh(login.refreshToken)).status, 401);
+    assert.equal((await me(next.body.accessToken)).status, 401);
+  });
+
+  it("rejects access tokens once the sign-in has expired", async () => {
+    const login = await signIn();
+    server.clock.advance(30 * 24 * 60 * 60 + 1);
+    assert.equal((await me(login.accessToken)).status, 401);
+  });
+
+  it("can't use another user's sign-in as its own", async () => {
+    const victim = await signIn();
+    const attacker = await signIn();
+    const victimSid = (await server.tokens.verify(victim.accessToken)).sessionId!;
+    const attackerId = (await server.tokens.verify(attacker.accessToken)).userId;
+    const forged = await server.tokens.issue(attackerId, victimSid);
+    assert.equal((await me(forged)).status, 401);
+  });
+
+  it("still accepts tokens issued before sign-in ids existed, until they expire", async () => {
+    const login = await signIn();
+    const userId = (await server.tokens.verify(login.accessToken)).userId;
+    const legacy = await new SignJWT({})
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject(userId)
+      .setIssuer("opengate")
+      .setAudience("opengate-backend")
+      .setIssuedAt()
+      .setExpirationTime("15m")
+      .sign(new TextEncoder().encode(TEST_SECRET));
+    assert.equal((await me(legacy)).status, 200);
   });
 });

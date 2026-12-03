@@ -95,9 +95,8 @@ export class AuthService {
 
   /**
    * Replaces the user's password after checking the current one, and signs
-   * out every other session (the one `keepRefreshToken` belongs to stays).
-   * Access tokens already issued stay valid until they expire (at most 15
-   * minutes).
+   * out every other session at once, access tokens included (the one
+   * `keepRefreshToken` belongs to stays).
    */
   async changePassword(
     userId: string,

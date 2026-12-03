@@ -27,6 +27,11 @@ export interface IRefreshTokenRepository {
   revokeFamily(familyId: string, at: Date): Promise<void>;
   /** Revokes every family the user has, except `exceptFamilyId` if given. */
   revokeAllForUser(userId: string, at: Date, exceptFamilyId?: string): Promise<void>;
+  /**
+   * Whether the user's sign-in `familyId` is still live at `at`: it has a
+   * token that is neither revoked nor expired.
+   */
+  isFamilyActive(familyId: string, userId: string, at: Date): Promise<boolean>;
 }
 
 type Doc = {
@@ -87,5 +92,13 @@ export class RefreshTokenRepository implements IRefreshTokenRepository {
         { revokedAt: at },
       )
       .exec();
+  }
+
+  async isFamilyActive(familyId: string, userId: string, at: Date): Promise<boolean> {
+    if (!isValidObjectId(userId)) return false;
+    const found = await refreshTokenModel
+      .exists({ familyId, userId, revokedAt: { $exists: false }, expiresAt: { $gt: at } })
+      .exec();
+    return found !== null;
   }
 }

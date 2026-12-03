@@ -87,6 +87,11 @@ export class RefreshTokenService {
     if (record) await this.repo.revokeFamily(record.familyId, this.now());
   }
 
+  /** Whether the user's sign-in `familyId` hasn't been signed out, revoked or expired. */
+  isActive(familyId: string, userId: string): Promise<boolean> {
+    return this.repo.isFamilyActive(familyId, userId, this.now());
+  }
+
   /** Signs the user out everywhere, except the sign-in `keepToken` belongs to. */
   async revokeAllForUser(userId: string, keepToken?: string): Promise<void> {
     const keep = keepToken ? await this.repo.findByHash(hash(keepToken)) : null;
