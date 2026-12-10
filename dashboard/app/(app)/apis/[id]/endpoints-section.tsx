@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { CopyButton } from "@/app/copy-button";
 import type { ApiOperation } from "@/lib/types";
+import { insecureFlag } from "@/lib/urls";
 
 type Parameter = ApiOperation["parameters"][number];
 
@@ -36,9 +37,7 @@ function sampleCurl(baseUrl: string, op: ApiOperation): string {
     }
   }
   const url = baseUrl.replace(/\/$/, "") + path + (query.length ? `?${query.join("&")}` : "");
-  // Local WSO2 uses a self-signed certificate.
-  const insecure = /^https:\/\/(localhost|127\.0\.0\.1)[:/]/.test(url) ? " -k" : "";
-  const lines = [`curl${insecure}${op.method === "GET" ? "" : ` -X ${op.method}`} '${url}'`];
+  const lines = [`curl${insecureFlag(url)}${op.method === "GET" ? "" : ` -X ${op.method}`} '${url}'`];
   lines.push(`  -H 'Authorization: Bearer <access token>'`);
   if (op.requestBody) {
     const body = op.requestBody.example === undefined ? "{}" : JSON.stringify(op.requestBody.example);
