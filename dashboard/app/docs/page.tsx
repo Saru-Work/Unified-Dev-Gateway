@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyButton } from "@/app/copy-button";
 import { SiteHeader } from "@/app/ui/site-header";
-import { API_URL, GATEWAY_URL, insecureFlag, isLocal, PORTAL_URL } from "@/lib/urls";
+import { apiUrl, gatewayUrl, insecureFlag, isLocal, portalUrl } from "@/lib/urls";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Documentation · OpenGate",
@@ -25,9 +27,6 @@ const SECTIONS = [
   { id: "publishing", title: "Publishing APIs" },
   { id: "faq", title: "FAQ" },
 ] as const;
-
-const GATEWAY = GATEWAY_URL;
-const K = insecureFlag(GATEWAY);
 
 /** A code sample with a copy button. */
 function Code({ children, label }: { children: string; label?: string }) {
@@ -67,6 +66,11 @@ function Section({ id, title, children }: { id: string; title: string; children:
 }
 
 export default function DocsPage() {
+  const GATEWAY = gatewayUrl();
+  const PORTAL = portalUrl();
+  const API = apiUrl();
+  const K = insecureFlag(GATEWAY);
+
   return (
     <div className="flex flex-1 flex-col">
       <SiteHeader current="docs" />
@@ -434,8 +438,8 @@ print(res.json())`}</Code>
               For long-running services, have your code fetch its own tokens from WSO2 with the
               client-credentials grant, and fetch a new one when it expires:
             </p>
-            <Code>{`curl${insecureFlag(PORTAL_URL)} -u "$CONSUMER_KEY:$CONSUMER_SECRET" \\
-  ${PORTAL_URL}/oauth2/token \\
+            <Code>{`curl${insecureFlag(PORTAL)} -u "$CONSUMER_KEY:$CONSUMER_SECRET" \\
+  ${PORTAL}/oauth2/token \\
   -d grant_type=client_credentials`}</Code>
             <p>
               The response&apos;s <code>access_token</code> is the token, and{" "}
@@ -446,7 +450,7 @@ print(res.json())`}</Code>
               On the request&apos;s <strong>Authorization</strong> tab, choose{" "}
               <strong>OAuth 2.0</strong> and configure a new token with grant type{" "}
               <strong>Client Credentials</strong>, access token URL{" "}
-              <code>{PORTAL_URL}/oauth2/token</code>, your consumer key and secret, and
+              <code>{PORTAL}/oauth2/token</code>, your consumer key and secret, and
               client authentication <strong>Send as Basic Auth header</strong>. Then{" "}
               <strong>Get New Access Token</strong> and <strong>Use Token</strong>. Locally, turn
               off SSL certificate verification in Postman&apos;s settings.
@@ -461,11 +465,11 @@ print(res.json())`}</Code>
           <Section id="automation" title="Automating with the OpenGate API">
             <p>
               Everything in this site is also available as a REST API, which is handy for
-              scripts and CI. It runs at <code>{API_URL}</code>, and{" "}
+              scripts and CI. It runs at <code>{API}</code>, and{" "}
               <code>/openapi.json</code> describes every endpoint for Postman, Swagger UI or a
               client generator.
             </p>
-            <Code label="Sign in, create an app, subscribe, get keys and a token">{`API=${API_URL}
+            <Code label="Sign in, create an app, subscribe, get keys and a token">{`API=${API}
 
 TOKEN=$(curl -s $API/auth/login -H 'Content-Type: application/json' \\
   -d '{"email":"you@example.com","password":"your-password"}' | jq -r .accessToken)
@@ -584,7 +588,7 @@ curl -s $API/applications/$APP/keys/$MAPPING/token -H "$AUTH" \\
             <h3>In the WSO2 Publisher</h3>
             <ol>
               <li>
-                Open <code>{PORTAL_URL}/publisher</code> and choose{" "}
+                Open <code>{PORTAL}/publisher</code> and choose{" "}
                 <strong>Create API → REST API</strong>. Import an OpenAPI file if you have one,
                 or start from scratch with a name, context, version and backend URL.
               </li>

@@ -13,7 +13,22 @@ export type CatalogApi = Wso2Api & {
   tierCount: number;
   /** OpenGate adds the upstream provider's key, so developers don't need one. */
   providerKeyIncluded: boolean;
+  /** Gateway origin advertised by WSO2 for this API, when available. */
+  gatewayOrigin?: string;
 };
+
+function firstGatewayOrigin(api: Wso2ApiDetail | undefined): string | undefined {
+  for (const env of api?.endpointURLs ?? []) {
+    const raw = env.URLs?.https || env.URLs?.http;
+    if (!raw) continue;
+    try {
+      return new URL(raw).origin;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
 
 /** A custom property's value, e.g. "upstreamLimit" (set by the seed script). */
 export function apiProperty(
@@ -45,6 +60,7 @@ export const listCatalog = cache(async (): Promise<CatalogApi[]> => {
       tags: details[i]?.tags ?? [],
       tierCount: details[i]?.tiers?.length ?? 0,
       providerKeyIncluded: providerKeyIncluded(details[i]),
+      gatewayOrigin: firstGatewayOrigin(details[i]),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 });
