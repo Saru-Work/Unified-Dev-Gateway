@@ -1,0 +1,48 @@
+name: Deploy OpenGate to VPS
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+concurrency:
+  group: opengate-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to VPS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy OpenGate
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || '22' }}
+          command_timeout: 30m
+
+          script: |
+            set -e
+
+            echo "===== OPEN GATE DEPLOYMENT ====="
+
+            cd /var/www/Unified-Dev-Gateway
+
+            echo "===== FETCH LATEST CODE ====="
+            git fetch origin main
+
+            echo "===== UPDATE MAIN BRANCH ====="
+            git pull --ff-only origin main
+
+            echo "===== BUILD AND RESTART SERVICES ====="
+            docker compose up -d --build
+
+            echo "===== VERIFY CONTAINERS ====="
+            docker compose ps
+
+            echo "===== DEPLOYMENT COMPLETED ====="
