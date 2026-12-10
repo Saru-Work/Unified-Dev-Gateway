@@ -77,7 +77,7 @@ export default async function OverviewPage() {
     { label: "Apps with keys", value: appsWithKeys, href: "/applications" },
     { label: "APIs in the catalog", value: catalog.length, href: "/apis" },
   ];
-  const gateway = gatewayUrl();
+  const gateway = gatewayUrl(catalog.find((api) => api.gatewayOrigin)?.gatewayOrigin);
   const example = `curl${insecureFlag(gateway)} ${gateway}/catfacts/1.0.0/fact \\\n  -H 'Authorization: Bearer <access token>'`;
 
   return (
