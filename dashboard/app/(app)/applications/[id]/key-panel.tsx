@@ -2,7 +2,7 @@
 
 import { FlaskConical, ShieldCheck } from "lucide-react";
 import { useActionState, useState } from "react";
-import { deleteKeys, generateKeys, regenerateSecret } from "@/app/actions/applications";
+import { deleteKeys, generateKeys } from "@/app/actions/applications";
 import { CopyButton } from "@/app/copy-button";
 import { AccessToken } from "./access-token";
 import type { ApplicationKey, GenerateKeyState, KeyType } from "@/lib/types";
@@ -44,11 +44,6 @@ export function KeyPanel({ applicationId, keyType, existing }: KeyPanelProps) {
     generateKeys.bind(null, applicationId, keyType),
     {},
   );
-  const [confirming, setConfirming] = useState(false);
-  const [regenerated, regenerateAction, regenerating] = useActionState(
-    regenerateSecret.bind(null, applicationId, existing?.keyMappingId ?? ""),
-    {},
-  );
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleted, deleteAction, deleting] = useActionState<DeleteState, FormData>(
     async (_prev, formData) => {
@@ -59,16 +54,9 @@ export function KeyPanel({ applicationId, keyType, existing }: KeyPanelProps) {
     {},
   );
   const latest = state.key ?? existing;
-  // Hide keys deleted in this session until the page re-renders without them.
-  const generated =
+  const key =
     latest && latest.keyMappingId !== deleted.keyMappingId ? latest : undefined;
-  const key = generated && {
-    ...generated,
-    // A regenerated secret belongs to the keys loaded with the page, not newer ones.
-    consumerSecret:
-      (!state.key && regenerated.consumerSecret) || generated.consumerSecret,
-  };
-  const error = state.error ?? regenerated.error ?? deleted.error;
+  const error = state.error ?? deleted.error;
   const EnvIcon = LABELS[keyType].icon;
 
   return (
@@ -102,40 +90,9 @@ export function KeyPanel({ applicationId, keyType, existing }: KeyPanelProps) {
               </p>
             </>
           ) : (
-            <div className="flex flex-col items-start gap-2">
-              <p className="text-xs text-muted">
-                The consumer secret was shown once, when these keys were generated.
-              </p>
-              {key.keyMappingId &&
-                (confirming ? (
-                  <form
-                    action={regenerateAction}
-                    onSubmit={() => setConfirming(false)}
-                    className="flex flex-wrap items-center gap-2"
-                  >
-                    <span className="text-sm">The current secret stops working at once.</span>
-                    <button type="submit" className="button-danger">
-                      Regenerate
-                    </button>
-                    <button
-                      type="button"
-                      className="button-secondary"
-                      onClick={() => setConfirming(false)}
-                    >
-                      Cancel
-                    </button>
-                  </form>
-                ) : (
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    disabled={regenerating}
-                    onClick={() => setConfirming(true)}
-                  >
-                    {regenerating ? "Regenerating…" : "Regenerate secret…"}
-                  </button>
-                ))}
-            </div>
+            <p className="text-xs text-muted">
+              The consumer secret was shown once, when these keys were generated.
+            </p>
           )}
           {key.supportedGrantTypes.length > 0 && (
             <p className="text-xs text-muted">
