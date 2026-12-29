@@ -166,23 +166,6 @@ export async function subscribe(
   redirect(`/applications/${applicationId}`);
 }
 
-export async function regenerateSecret(
-  id: string,
-  keyMappingId: string,
-): Promise<{ error?: string; consumerSecret?: string }> {
-  const { token } = await requireUser();
-  try {
-    const { key } = await backend<{ key: { consumerSecret: string } }>(
-      `/applications/${encodeURIComponent(id)}/keys/${encodeURIComponent(keyMappingId)}/regenerate-secret`,
-      { method: "POST", token },
-    );
-    // As with generateKeys: no revalidation, so the one-time secret stays visible.
-    return { consumerSecret: key.consumerSecret };
-  } catch (err) {
-    return { error: applicationError(err) };
-  }
-}
-
 export interface AccessTokenState {
   error?: string;
   accessToken?: string;
